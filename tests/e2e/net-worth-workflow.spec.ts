@@ -121,6 +121,12 @@ async function uploadSampleStatement(page: Page) {
   await expect(page.locator('[data-testid^="select-category-"]').nth(0)).toHaveValue("Bank Accounts");
   await expect(page.locator('[data-testid^="select-category-"]').nth(1)).toHaveValue("Mortgages");
 
+  const priorInputs = page.locator('[data-testid^="input-prior-"]');
+  await expect(priorInputs.nth(0)).toHaveAttribute("placeholder", "N/A");
+  await expect(priorInputs.nth(1)).toHaveAttribute("placeholder", "N/A");
+  await expect(page.locator('[data-testid^="select-treatment-"]').nth(0)).toHaveValue("Review required");
+  await expect(page.locator('[data-testid^="select-treatment-"]').nth(1)).toHaveValue("Review required");
+
   await page.getByTestId("button-column-rename").click();
   await expect(page.getByTestId("column-tool-panel")).toBeVisible();
   await expect(page.getByTestId("select-column-tool-column")).toContainText("Current Period Value");
@@ -139,6 +145,10 @@ async function editReviewAndGenerate(page: Page) {
   const priorInputs = page.locator('[data-testid^="input-prior-"]');
   await priorInputs.nth(0).fill("10000");
   await priorInputs.nth(1).fill("330000");
+
+  const treatmentSelects = page.locator('[data-testid^="select-treatment-"]');
+  await treatmentSelects.nth(0).selectOption("Included");
+  await treatmentSelects.nth(1).selectOption("Included");
 
   await page.locator('[data-testid^="button-verify-"]').nth(0).click();
   await page.getByTestId("button-add-review-row").click();
