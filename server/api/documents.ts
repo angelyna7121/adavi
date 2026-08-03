@@ -132,7 +132,8 @@ function toStatementItems(result: Record<string, unknown>, originalName: string,
     const rawConfidence = typeof item.confidenceScore === "number" ? item.confidenceScore : item.needsReview ? 0.6 : 0.9;
     const confidence = Math.round(rawConfidence <= 1 ? rawConfidence * 100 : rawConfidence);
     const currentValue = Math.max(0, Math.round(Number(item.amount ?? item.currentValue ?? 0)));
-    const priorValue = Math.max(0, Math.round(Number(item.priorValue ?? 0)));
+    const hasPriorValue = item.priorValue !== undefined && item.priorValue !== null && String(item.priorValue).trim() !== "";
+    const priorValue = hasPriorValue ? Math.max(0, Math.round(Number(item.priorValue))) : undefined;
     return {
       tempId: item.tempId ?? crypto.randomUUID(),
       documentId,
@@ -146,7 +147,8 @@ function toStatementItems(result: Record<string, unknown>, originalName: string,
       name: item.name ?? item.description ?? "Review item",
       amount: currentValue,
       priorValue,
-      changeAmount: Math.round(Number(item.changeAmount ?? (currentValue - priorValue))),
+      previousAvailable: hasPriorValue,
+      changeAmount: hasPriorValue ? Math.round(Number(item.changeAmount ?? (currentValue - (priorValue ?? 0)))) : undefined,
       reportingPeriod: item.reportingPeriod ?? item.reportingDate ?? currentMonth,
       confidenceScore: Math.min(100, Math.max(0, confidence)),
       verified: false,

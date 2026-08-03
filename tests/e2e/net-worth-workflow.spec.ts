@@ -112,13 +112,28 @@ async function uploadSampleStatement(page: Page) {
     }),
   ]));
 
-  await expect(page.getByText("Review Extracted Line Items")).toBeVisible();
+  await expect(page.getByText("Review & Reconcile Extracted Line Items")).toBeVisible();
+  await expect(page.getByTestId("reconciliation-summary")).toBeVisible();
   await expect(page.locator('[data-testid^="input-name-"]').nth(0)).toHaveValue("RBC Chequing");
   await expect(page.locator('[data-testid^="input-name-"]').nth(1)).toHaveValue("TD Mortgage");
   await expect(page.locator('[data-testid^="input-institution-"]').nth(0)).toHaveValue("RBC");
   await expect(page.locator('[data-testid^="input-institution-"]').nth(1)).toHaveValue("TD");
   await expect(page.locator('[data-testid^="select-category-"]').nth(0)).toHaveValue("Bank Accounts");
   await expect(page.locator('[data-testid^="select-category-"]').nth(1)).toHaveValue("Mortgages");
+
+  const priorInputs = page.locator('[data-testid^="input-prior-"]');
+  await expect(priorInputs.nth(0)).toHaveAttribute("placeholder", "N/A");
+  await expect(priorInputs.nth(1)).toHaveAttribute("placeholder", "N/A");
+  await expect(page.locator('[data-testid^="select-treatment-"]').nth(0)).toHaveValue("Review required");
+  await expect(page.locator('[data-testid^="select-treatment-"]').nth(1)).toHaveValue("Review required");
+
+  await page.getByTestId("button-column-rename").click();
+  await expect(page.getByTestId("column-tool-panel")).toBeVisible();
+  await expect(page.getByTestId("select-column-tool-column")).toContainText("Current Period Value");
+  await page.getByTestId("button-column-map").click();
+  await expect(page.getByTestId("select-semantic-field")).toContainText("Prior Period Value");
+  await page.getByTestId("button-column-merge").click();
+  await expect(page.getByTestId("select-column-merge")).toContainText("Description");
 }
 
 async function editReviewAndGenerate(page: Page) {
@@ -130,6 +145,10 @@ async function editReviewAndGenerate(page: Page) {
   const priorInputs = page.locator('[data-testid^="input-prior-"]');
   await priorInputs.nth(0).fill("10000");
   await priorInputs.nth(1).fill("330000");
+
+  const treatmentSelects = page.locator('[data-testid^="select-treatment-"]');
+  await treatmentSelects.nth(0).selectOption("Included");
+  await treatmentSelects.nth(1).selectOption("Included");
 
   await page.locator('[data-testid^="button-verify-"]').nth(0).click();
   await page.getByTestId("button-add-review-row").click();
@@ -144,7 +163,7 @@ async function editReviewAndGenerate(page: Page) {
   await page.getByTestId("button-generate-statement").click();
   const report = page.getByTestId("net-worth-report");
   await expect(report).toBeVisible();
-  await expect(report.getByRole("heading", { name: "Statement of Net Worth" })).toBeVisible();
+  await expect(report.getByRole("heading", { name: /Consolidated Statement of Net Worth/ })).toBeVisible();
   await expect(page.getByText("Net Worth Variance Analysis")).toBeVisible();
   await expect(page.getByText("Manual TFSA")).toBeVisible();
 }
