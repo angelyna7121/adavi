@@ -1,7 +1,7 @@
-/**
+﻿/**
  * PDF text extraction + financial-item parser
  *
- * Uses pdf-parse v2 to pull embedded text from a PDF buffer.
+ * Uses pdfjs-dist in workerless Node mode to pull embedded text from a PDF buffer.
  * If the PDF is image-only (scanned) we attempt OCR via ocrParser.
  * If OCR also yields no text, the result explains the limitation to the user.
  *
@@ -15,23 +15,174 @@
  *  5. All items are flagged needsReview=true — PDF layout varies widely.
  */
 
-import { PDFParse } from "pdf-parse";
 import type { ParsedItem, ParseResult } from "./csvParser.js";
 import { classifyLabel, inferCategoryExported as inferCategory, parseAmount } from "./csvParser.js";
 import { ocrScannedPdfBuffer } from "./ocrParser.js";
 
-type PDFParseConstructor = new (opts: { data: Buffer | Uint8Array }) => {
-  load(): Promise<void>;
-  destroy(): Promise<void>;
-  getText(opts?: { disableCombineTextItems?: boolean }): Promise<{
-    text: string;
-    total: number;
-    pages: Array<{ num: number; text: string }>;
-  }>;
+type PdfJsModule = {
+  GlobalWorkerOptions: { workerSrc: string };
+  getDocument: (options: Record<string, unknown>) => {
+    promise: Promise<{
+      numPages: number;
+      getPage: (pageNumber: number) => Promise<{
+        getTextContent: (options?: Record<string, unknown>) => Promise<{ items: Array<{ str?: string; transform?: number[]; width?: number }> }>;
+        cleanup: () => void;
+      }>;
+      destroy: () => Promise<void>;
+    }>;
+  };
 };
 
-function getPDFParse(): Promise<PDFParseConstructor> {
-  return Promise.resolve(PDFParse as unknown as PDFParseConstructor);
+let pdfJsPromise: Promise<PdfJsModule> | null = null;
+const importPdfJs = new Function("specifier", "return import(specifier)") as (specifier: string) => Promise<PdfJsModule>;
+
+class NodeDOMMatrix {
+  a = 1;
+  b = 0;
+  c = 0;
+  d = 1;
+  e = 0;
+  f = 0;
+
+  constructor(init?: number[]) {
+    if (Array.isArray(init)) {
+      [this.a, this.b, this.c, this.d, this.e, this.f] = [
+        Number(init[0] ?? 1),
+        Number(init[1] ?? 0),
+        Number(init[2] ?? 0),
+        Number(init[3] ?? 1),
+        Number(init[4] ?? 0),
+        Number(init[5] ?? 0),
+      ];
+    }
+  }
+
+  multiplySelf() { return this; }
+  preMultiplySelf() { return this; }
+  translate() { return this; }
+  scale() { return this; }
+  invertSelf() { return this; }
+}
+
+class NodeImageData {
+  data: Uint8ClampedArray;
+  width: number;
+  height: number;
+  colorSpace = "srgb";
+
+  constructor(dataOrWidth: Uint8ClampedArray | number, widthOrHeight: number, height?: number) {
+    if (typeof dataOrWidth === "number") {
+      this.width = dataOrWidth;
+      this.height = widthOrHeight;
+      this.data = new Uint8ClampedArray(this.width * this.height * 4);
+    } else {
+      this.data = dataOrWidth;
+      this.width = widthOrHeight;
+      this.height = height ?? 0;
+    }
+  }
+}
+
+class NodePath2D {
+  addPath() {}
+  arc() {}
+  arcTo() {}
+  ellipse() {}
+  moveTo() {}
+  lineTo() {}
+  bezierCurveTo() {}
+  quadraticCurveTo() {}
+  rect() {}
+  roundRect() {}
+  closePath() {}
+}
+
+function installPdfJsNodeGlobals() {
+  const globalScope = globalThis as any;
+  globalScope.DOMMatrix ??= NodeDOMMatrix;
+  globalScope.ImageData ??= NodeImageData;
+  globalScope.Path2D ??= NodePath2D;
+}
+
+type PdfTextItem = { str?: string; transform?: number[]; width?: number };
+
+function reconstructPageText(items: PdfTextItem[]): string {
+  const positioned = items
+    .map((item, index) => ({
+      text: (item.str ?? "").trim(),
+      x: Number(item.transform?.[4] ?? index),
+      y: Number(item.transform?.[5] ?? 0),
+      width: Number(item.width ?? 0),
+      index,
+    }))
+    .filter(item => item.text.length > 0);
+
+  if (positioned.length === 0) return "";
+
+  const sorted = positioned.sort((a, b) => {
+    const yDelta = b.y - a.y;
+    if (Math.abs(yDelta) > 2) return yDelta;
+    return a.x - b.x || a.index - b.index;
+  });
+
+  const rows: Array<{ y: number; items: typeof positioned }> = [];
+  for (const item of sorted) {
+    const row = rows.find(candidate => Math.abs(candidate.y - item.y) <= 2.5);
+    if (row) {
+      row.items.push(item);
+      row.y = (row.y + item.y) / 2;
+    } else {
+      rows.push({ y: item.y, items: [item] });
+    }
+  }
+
+  return rows
+    .sort((a, b) => b.y - a.y)
+    .map(row => {
+      const parts = row.items.sort((a, b) => a.x - b.x || a.index - b.index);
+      let previousRight = 0;
+      return parts.map((part, partIndex) => {
+        const gap = partIndex === 0 ? 0 : part.x - previousRight;
+        previousRight = Math.max(previousRight, part.x + part.width);
+        const spacer = gap > 18 ? "  " : " ";
+        return `${partIndex === 0 ? "" : spacer}${part.text}`;
+      }).join("").replace(/\s+/g, " ").trim();
+    })
+    .filter(Boolean)
+    .join("\n");
+}
+
+function getPdfJs(): Promise<PdfJsModule> {
+  installPdfJsNodeGlobals();
+  pdfJsPromise ??= importPdfJs("pdfjs-dist/legacy/build/pdf.mjs").then((mod) => {
+    mod.GlobalWorkerOptions.workerSrc = "";
+    return mod;
+  });
+  return pdfJsPromise;
+}
+
+async function extractPdfTextWithPdfJs(buf: Buffer): Promise<{ text: string; pageCount: number }> {
+  const pdfjs = await getPdfJs();
+  const task = pdfjs.getDocument({
+    data: new Uint8Array(buf),
+    disableWorker: true,
+    useWorkerFetch: false,
+    isEvalSupported: false,
+    useSystemFonts: true,
+  });
+  const doc = await task.promise;
+  try {
+    const pageTexts: string[] = [];
+    for (let pageNumber = 1; pageNumber <= doc.numPages; pageNumber += 1) {
+      const page = await doc.getPage(pageNumber);
+      const content = await page.getTextContent({ disableCombineTextItems: false });
+      pageTexts.push(reconstructPageText(content.items));
+      page.cleanup();
+    }
+    return { text: pageTexts.join("\n"), pageCount: doc.numPages };
+  } finally {
+    await doc.destroy();
+  }
 }
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -40,7 +191,7 @@ const AMOUNT_RE =
   /(?<!\d)(?:\([\s]*\$?[\s]*([\d,]+(?:\.\d{1,2})?)\s*\)|-?\$?\s*([\d,]+(?:\.\d{1,2})?))\s*(?:CAD|USD)?(?!\d)/;
 
 const ASSET_SECTION_RE =
-  /\b(assets?|holdings?|investments?|net worth statement|total assets?)\b/i;
+  /\b(assets?|holdings?|investments?|real estate|cash|net worth statement|total assets?)\b/i;
 
 const LIABILITY_SECTION_RE =
   /\b(liabilit(?:y|ies)|debts?|loans? (?:outstanding|owing|balance)|mortgages?)\b/i;
@@ -52,6 +203,7 @@ const MIN_LINE_LENGTH = 5;
 const MIN_AMOUNT = 1;
 
 type SectionContext = "asset" | "liability" | "unknown";
+type SectionLabel = "Real Estate" | "Investments" | "Mortgages" | "Other";
 
 // ── Internal helpers ──────────────────────────────────────────────────────────
 
@@ -73,6 +225,83 @@ function matchToAmount(match: RegExpExecArray): number {
   return parseAmount(match[2] ?? "");
 }
 
+function inferSectionLabel(line: string, fallback: SectionLabel): SectionLabel {
+  if (/\breal estate\b/i.test(line)) return "Real Estate";
+  if (/\binvestments?\b/i.test(line)) return "Investments";
+  if (/\bmortgages?\b/i.test(line)) return "Mortgages";
+  return fallback;
+}
+
+function amountFromToken(token: string): number | null {
+  const cleaned = token.replace(/\$/g, "").trim();
+  if (!cleaned || cleaned === "-") return null;
+  const value = parseAmount(cleaned);
+  return Number.isFinite(value) ? Math.abs(Math.round(value)) : null;
+}
+
+function extractMoneyTokens(text: string): number[] {
+  const amounts: number[] = [];
+  for (const match of text.matchAll(/(?:\(\s*\$?\s*[\d,]+(?:\.\d{1,2})?\s*\)|\$?\s*[\d,]+(?:\.\d{1,2})?|-)/g)) {
+    const following = text.slice((match.index ?? 0) + match[0].length);
+    if (/^\s*%/.test(following)) continue;
+    const amount = amountFromToken(match[0]);
+    if (amount !== null) amounts.push(amount);
+  }
+  return amounts;
+}
+
+function parseStatementRow(line: string, context: SectionContext, sectionLabel: SectionLabel): ParsedItem | null {
+  const firstCurrency = line.indexOf("$");
+  const percentMatch = line.match(/\d+(?:\.\d+)?%/);
+  const firstFormattedAmount = line.search(/\b\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?\b/);
+  const labelEndIndex = [firstCurrency, percentMatch?.index ?? -1]
+    .concat(firstCurrency < 0 && !percentMatch ? [firstFormattedAmount] : [])
+    .filter(index => index >= 0)
+    .sort((a, b) => a - b)[0];
+
+  if (labelEndIndex === undefined || labelEndIndex <= 0) return null;
+
+  const label = line.slice(0, labelEndIndex).trim().replace(/[\-_:]+$/, "").trim();
+  if (!label || SKIP_LINE_RE.test(label)) return null;
+
+  const valueStartIndex = firstCurrency >= 0
+    ? firstCurrency
+    : percentMatch?.index !== undefined
+      ? percentMatch.index + percentMatch[0].length
+      : labelEndIndex;
+  const values = extractMoneyTokens(line.slice(valueStartIndex));
+  if (values.length === 0) return null;
+
+  const currentValue = values.length > 1 ? values[values.length - 1] : values[0];
+  const priorValue = values.length > 1 ? values[0] : undefined;
+  const fairMarketValue = values.length >= 5 ? values[1] : undefined;
+  const propertyMortgage = values.length >= 5 ? values[2] : undefined;
+  const netValue = values.length >= 5 ? values[3] : undefined;
+  if (Math.abs(currentValue) < MIN_AMOUNT && (priorValue === undefined || Math.abs(priorValue) < MIN_AMOUNT)) return null;
+
+  const type: "asset" | "liability" = context === "liability" ? "liability" : "asset";
+  const category = sectionLabel === "Mortgages" ? "Mortgages" : sectionLabel === "Other" ? inferCategory(label) : sectionLabel;
+
+  return {
+    tempId: tempId(),
+    name: label,
+    category,
+    type,
+    amount: currentValue,
+    priorValue,
+    changeAmount: priorValue === undefined ? undefined : currentValue - priorValue,
+    percentInterest: percentMatch?.[0],
+    fairMarketValue,
+    propertyMortgage,
+    netValue,
+    notes: "",
+    needsReview: true,
+    reviewReason: "Extracted from PDF statement table - verify column mapping and values",
+    confidenceScore: 0.78,
+    sourceTextSnippet: line.slice(0, 180),
+  };
+}
+
 // ── Shared text → financial items parser ──────────────────────────────────────
 
 export interface TextParseResult {
@@ -92,6 +321,7 @@ export function parseFinancialText(rawText: string): TextParseResult {
   let skippedRows = 0;
   const warnings: string[] = [];
   let context: SectionContext = "unknown";
+  let sectionLabel: SectionLabel = "Other";
 
   for (const rawLine of rawText.split(/\n/)) {
     const line = cleanLine(rawLine);
@@ -101,17 +331,25 @@ export function parseFinancialText(rawText: string): TextParseResult {
     // Section header detection — no amount on the same line
     if (ASSET_SECTION_RE.test(line) && !AMOUNT_RE.test(line)) {
       context = /liabilit/i.test(line) ? "liability" : "asset";
+      sectionLabel = inferSectionLabel(line, sectionLabel);
       skippedRows++;
       continue;
     }
     if (LIABILITY_SECTION_RE.test(line) && !AMOUNT_RE.test(line)) {
       context = "liability";
+      sectionLabel = inferSectionLabel(line, sectionLabel);
       skippedRows++;
       continue;
     }
 
     // Skip total / summary rows
     if (SKIP_LINE_RE.test(line)) { skippedRows++; continue; }
+
+    const statementRow = parseStatementRow(line, context, sectionLabel);
+    if (statementRow) {
+      items.push(statementRow);
+      continue;
+    }
 
     const match = AMOUNT_RE.exec(line);
     if (!match) { skippedRows++; continue; }
@@ -182,20 +420,15 @@ export function parseFinancialText(rawText: string): TextParseResult {
  * can be retrieved. Used by the AI extraction pipeline.
  */
 export async function extractPdfText(buf: Buffer): Promise<string> {
-  const PDFParse = await getPDFParse();
-  const parser = new PDFParse({ data: buf });
   try {
-    await parser.load();
-    const result = await parser.getText({ disableCombineTextItems: false });
+    const result = await extractPdfTextWithPdfJs(buf);
     const text = (result.text ?? "").replace(/\s+/g, " ").trim();
     if (text.length >= 20) return text;
     // Scanned PDF — fall through to OCR
-    const ocrText = await ocrScannedPdfBuffer(buf, result.total ?? 1);
+    const ocrText = await ocrScannedPdfBuffer(buf, result.pageCount ?? 1);
     return ocrText.replace(/\s+/g, " ").trim();
   } catch {
     return "";
-  } finally {
-    await parser.destroy().catch(() => {});
   }
 }
 
@@ -217,18 +450,13 @@ export async function parsePDFBuffer(buf: Buffer): Promise<PdfParseResult> {
   let rawText = "";
   let extractionFailed = false;
 
-  const PDFParse = await getPDFParse();
-  const parser = new PDFParse({ data: buf });
   try {
-    await parser.load();
-    const result = await parser.getText({ disableCombineTextItems: false });
+    const result = await extractPdfTextWithPdfJs(buf);
     rawText = result.text ?? "";
-    pageCount = result.total ?? 1;
+    pageCount = result.pageCount ?? 1;
   } catch (err: any) {
     extractionFailed = true;
     warnings.push(`PDF text extraction error: ${err?.message ?? "unknown error"}`);
-  } finally {
-    await parser.destroy().catch(() => {});
   }
 
   const strippedText = rawText.replace(/\s+/g, " ").trim();
