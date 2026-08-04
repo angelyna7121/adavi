@@ -609,20 +609,12 @@ export default function NetWorth() {
       <SignupGateModal open={showSignupGate} onClose={() => setShowSignupGate(false)} title="Create a Free Account to Upload" description="Sign up to upload your documents and build your net worth statement." />
       <NetWorthUpgradeModal open={showUpgradeModal} onClose={() => setShowUpgradeModal(false)} />
 
-      <div className="net-worth-v2 container mx-auto px-4 py-10 max-w-7xl">
-        <div className="text-center mb-8">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border mb-4 text-xs font-semibold" style={{ background: "rgba(197,163,90,0.08)", borderColor: GOLD_BORDER, color: GOLD }}>
-            Statement of Net Worth
-          </div>
-          <h1 className="text-3xl sm:text-5xl font-bold text-white mb-3">Create a Professional Net Worth Statement</h1>
-          <p className="text-base max-w-2xl mx-auto" style={{ color: MUTED }}>Upload statements, review extracted rows, or enter numbers manually.</p>
-        </div>
-
-        <div className="grid grid-cols-3 gap-2 mb-8 no-print">
+      <div className="net-worth-v2 mx-auto w-full max-w-[1904px] px-4 pt-5 pb-10 sm:px-6">
+        <div className="grid grid-cols-3 gap-3 mb-12 no-print">
           {["Upload", "Review", "Net Worth"].map((label, idx) => {
             const active = (idx === 0 && step === "upload") || (idx === 1 && step === "review") || (idx === 2 && step === "builder");
             return (
-              <div key={label} className="rounded-lg border px-3 py-2 text-center text-sm font-bold" style={{ borderColor: active ? GOLD_BORDER : BORDER, background: active ? "rgba(197,163,90,0.12)" : CARD, color: active ? GOLD : MUTED }}>
+              <div key={label} className="rounded-2xl border px-3 py-4 text-center text-base font-bold" style={{ borderColor: active ? GOLD_BORDER : BORDER, background: active ? "rgba(197,163,90,0.12)" : CARD, color: active ? GOLD : MUTED }}>
                 {idx + 1}. {label}
               </div>
             );
@@ -630,13 +622,13 @@ export default function NetWorth() {
         </div>
 
         {step === "upload" && (
-          <div className="grid lg:grid-cols-[1.1fr_0.9fr] gap-6">
+          <div className="grid lg:grid-cols-[1.22fr_1fr] gap-9 items-stretch">
             <div
               onDragOver={e => { e.preventDefault(); setDragging(true); }}
               onDragLeave={() => setDragging(false)}
               onDrop={e => { e.preventDefault(); setDragging(false); handleFiles(e.dataTransfer.files); }}
               onClick={() => fileInputRef.current?.click()}
-              className="min-h-[360px] rounded-2xl border-2 border-dashed flex flex-col items-center justify-center text-center cursor-pointer transition-colors"
+              className="min-h-[540px] rounded-[30px] border-2 border-dashed flex flex-col items-center justify-center text-center cursor-pointer transition-colors"
               style={{ borderColor: dragging ? GOLD : GOLD_BORDER, background: dragging ? "rgba(197,163,90,0.10)" : CARD }}
             >
               <input ref={fileInputRef} type="file" className="hidden" multiple accept={ACCEPTED} onChange={e => { handleFiles(e.target.files); e.target.value = ""; }} data-testid="input-net-worth-upload" />
@@ -646,7 +638,7 @@ export default function NetWorth() {
               {parsing && <RefreshCw className="w-6 h-6 mt-6 animate-spin" style={{ color: GOLD }} />}
             </div>
 
-            <div className="rounded-2xl border p-6" style={{ background: CARD, borderColor: BORDER }}>
+            <div className="rounded-[30px] border p-9" style={{ background: CARD, borderColor: BORDER }}>
               <h2 className="text-lg font-bold text-white mb-2">Report Setup</h2>
               <p className="text-sm mb-4" style={{ color: MUTED }}>Know Your Net Worth. Build Your Financial Future.</p>
               <div className="grid gap-3 mb-4">
