@@ -8,7 +8,7 @@
  * DELETE /api/documents/:id       — delete document + file from disk (owner-only)
  */
 
-import type { Express, Request, Response, NextFunction } from "express";
+import type { ErrorRequestHandler, Express, Request, Response, NextFunction } from "express";
 import multer from "multer";
 import path from "path";
 import fs from "fs/promises";
@@ -140,22 +140,28 @@ const upload = multer({
 
 // ── Route registration ────────────────────────────────────────────────────────
 
+const uploadFiles = upload.array("files", MAX_FILES_PER_REQUEST);
+
+const handleUploadError: ErrorRequestHandler = (err, _req, res, next) => {
+  if (err instanceof multer.MulterError) {
+    if (err.code === "LIMIT_FILE_SIZE") {
+      return res.status(413).json({ message: `File too large - maximum size is ${MAX_FILE_SIZE_BYTES / 1024 / 1024} MB per file.` });
+    }
+    if (err.code === "LIMIT_FILE_COUNT") {
+      return res.status(400).json({ message: `Too many files - maximum ${MAX_FILES_PER_REQUEST} files per request.` });
+    }
+    return res.status(400).json({ message: "The upload could not be processed." });
+  }
+  if (err) return res.status(400).json({ message: "This file type is not supported." });
+  next();
+};
+
 export function registerDocumentRoutes(app: Express) {
   app.post(
     "/api/net-worth/parse",
     requireAuth,
-    (req: Request, res: Response, next: NextFunction) => {
-      upload.array("files", MAX_FILES_PER_REQUEST)(req, res, (err) => {
-        if (err instanceof multer.MulterError) {
-          if (err.code === "LIMIT_FILE_SIZE") {
-            return res.status(413).json({ message: `File too large — maximum size is ${MAX_FILE_SIZE_BYTES / 1024 / 1024} MB per file.` });
-          }
-          return res.status(400).json({ message: "The upload could not be processed." });
-        }
-        if (err) return res.status(400).json({ message: "This file type is not supported." });
-        next();
-      });
-    },
+    uploadFiles,
+    handleUploadError,
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const user = req.user as any;
