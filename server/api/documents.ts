@@ -22,6 +22,7 @@ import { ocrImageBuffer } from "../services/ocrParser";
 import { parseFinancialText } from "../services/pdfParser";
 import { extractFinancialDocument, OpenAINotConfiguredError } from "../services/financialDocumentExtractor";
 import { classifyItem } from "../services/classificationEngine";
+import { EXTRACTION_FAILURE_MESSAGE, parseNetWorthFile } from "../services/netWorthExtraction";
 import { createRequire } from "module";
 const _req = createRequire(import.meta.url);
 const XLSX = _req("xlsx") as typeof import("xlsx");
@@ -109,6 +110,76 @@ const upload = multer({
 // ── Route registration ────────────────────────────────────────────────────────
 
 export function registerDocumentRoutes(app: Express) {
+  app.post(
+    "/api/net-worth/parse",
+    requireAuth,
+    (req: Request, res: Response, next: NextFunction) => {
+      upload.array("files", MAX_FILES_PER_REQUEST)(req, res, (err) => {
+        if (err instanceof multer.MulterError) {
+          if (err.code === "LIMIT_FILE_SIZE") {
+            return res.status(413).json({ message: `File too large — maximum size is ${MAX_FILE_SIZE_BYTES / 1024 / 1024} MB per file.` });
+          }
+          return res.status(400).json({ message: "The upload could not be processed." });
+        }
+        if (err) return res.status(400).json({ message: "This file type is not supported." });
+        next();
+      });
+    },
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const files = req.files as Express.Multer.File[];
+        if (!files || files.length === 0) {
+          return res.status(400).json({ message: "No files received. Send files in the 'files' field." });
+        }
+
+        const owner = typeof req.body?.owner === "string" && req.body.owner.trim()
+          ? req.body.owner.trim()
+          : "Primary Investor";
+        const currency = typeof req.body?.currency === "string" && req.body.currency.trim()
+          ? req.body.currency.trim().toUpperCase()
+          : "CAD";
+
+        const results = await Promise.all(files.map(async (file) => {
+          const ext = resolveExtension(file.mimetype, file.originalname);
+          if (!ext || !verifyMagicBytes(file.buffer, ext)) {
+            return {
+              rows: [],
+              columns: [],
+              warnings: [`${file.originalname}: file content does not match a supported financial document type.`],
+              extractedTextAvailable: false,
+              files: [{
+                filename: file.originalname,
+                fileSize: file.size,
+                fileType: ext ?? "unknown",
+                status: "failed" as const,
+                rowCount: 0,
+                warnings: [],
+                error: "File content does not match its declared type.",
+              }],
+            };
+          }
+          return parseNetWorthFile(file, { owner, currency });
+        }));
+
+        const rows = results.flatMap((result) => result.rows);
+        const filesSummary = results.flatMap((result) => result.files);
+        const warnings = results.flatMap((result) => result.warnings);
+        const columns = results.find((result) => result.columns.length)?.columns ?? [];
+
+        if (rows.length === 0) {
+          return res.status(422).json({
+            message: EXTRACTION_FAILURE_MESSAGE,
+            rows: [],
+            columns,
+            files: filesSummary,
+            warnings: [EXTRACTION_FAILURE_MESSAGE, ...warnings],
+          });
+        }
+
+        res.json({ rows, columns, files: filesSummary, warnings });
+      } catch (err) { next(err); }
+    },
+  );
 
   // ── POST /api/documents — upload files ─────────────────────────────────────
   app.post(

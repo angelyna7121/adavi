@@ -8,6 +8,8 @@
     "build": "tsx script/build.ts",
     "start": "NODE_ENV=production node dist/index.cjs",
     "check": "tsc",
+    "test": "npm run test:net-worth-parser",
+    "test:net-worth-parser": "tsx tests/netWorthExtraction.test.ts",
     "db:push": "drizzle-kit push"
   },
   "dependencies": {
@@ -66,7 +68,7 @@
     "passport": "^0.7.0",
     "passport-google-oauth20": "^2.0.0",
     "passport-local": "^1.0.0",
-    "pdf-parse": "^2.4.5",
+    "pdf-parse": "1.1.1",
     "pg": "^8.16.3",
     "prisma": "^5.22.0",
     "react": "^18.3.1",

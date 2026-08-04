@@ -261,21 +261,74 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     try {
       const user = req.user as any;
       if (!isPro(user)) return res.status(403).json({ message: "Pro subscription required to save net worth reports." });
-      const { totalAssets, totalLiabilities } = req.body;
-      const statement = await storage.getOrCreateNetWorthStatement(user.id);
-      const updated = await storage.updateNetWorthTotals(statement.id, totalAssets ?? 0, totalLiabilities ?? 0);
-
-      const existing = await storage.getReports(user.id);
-      const nwReport = existing.find(r => r.reportType === "net_worth");
-      if (!nwReport) {
-        await storage.createReport({
-          userId: user.id,
-          reportType: "net_worth",
-          title: "Net Worth Summary",
-          referenceId: statement.id,
-          status: "generated",
-        });
+      const rowSchema = z.object({
+        include: z.boolean().default(true),
+        owner: z.string().optional().default("Primary Investor"),
+        category: z.string().optional().default("Other"),
+        institution: z.string().optional().default(""),
+        account: z.string().optional().default(""),
+        description: z.string().optional().default(""),
+        currentValue: z.number().finite(),
+        previousValue: z.number().finite().nullable().optional(),
+        kind: z.enum(["asset", "liability"]),
+        source: z.string().optional().default(""),
+        currency: z.string().optional().default("CAD"),
+        treatment: z.string().optional().default("included"),
+        confidence: z.number().optional().default(1),
+      });
+      const bodySchema = z.object({
+        title: z.string().optional().default("Net Worth Statement"),
+        totalAssets: z.number().finite().default(0),
+        totalLiabilities: z.number().finite().default(0),
+        rows: z.array(rowSchema).optional(),
+      });
+      const { title, totalAssets, totalLiabilities, rows } = bodySchema.parse(req.body);
+      const validRows = (rows ?? []).filter((row) => {
+        const label = `${row.institution} ${row.account} ${row.description}`.trim();
+        return row.include && label.length > 0 && Number.isFinite(row.currentValue);
+      });
+      if (validRows.length === 0) {
+        return res.status(400).json({ message: "No valid net worth rows were provided." });
       }
+
+      const statement = await storage.createNetWorthStatement({
+        userId: user.id,
+        title,
+        totalAssets: Math.round(totalAssets),
+        totalLiabilities: Math.round(totalLiabilities),
+        netWorth: Math.round(totalAssets - totalLiabilities),
+      });
+
+      const updated = await storage.updateNetWorthTotals(statement.id, Math.round(totalAssets), Math.round(totalLiabilities));
+
+      await Promise.all(validRows.map((row) => {
+        const name = [row.institution, row.account, row.description].filter(Boolean).join(" - ");
+        const notes = JSON.stringify({
+          owner: row.owner,
+          previousValue: row.previousValue ?? null,
+          source: row.source,
+          currency: row.currency,
+          treatment: row.treatment,
+          confidence: row.confidence,
+        });
+        return storage.addNetWorthItem({
+          statementId: statement.id,
+          userId: user.id,
+          type: row.kind,
+          category: row.category || "Other",
+          name,
+          amount: Math.abs(Math.round(row.currentValue)),
+          notes,
+        });
+      }));
+
+      await storage.createReport({
+        userId: user.id,
+        reportType: "net_worth",
+        title,
+        referenceId: statement.id,
+        status: "generated",
+      });
       await storage.trackEvent("net_worth_saved", user.id);
 
       res.json(updated);
@@ -357,7 +410,8 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
 
       let detail: any = null;
       if (report.reportType === "net_worth" && report.referenceId) {
-        const statement = await storage.getOrCreateNetWorthStatement(user.id);
+        const statement = await storage.getNetWorthStatement(report.referenceId, user.id)
+          ?? await storage.getOrCreateNetWorthStatement(user.id);
         const items = await storage.getNetWorthItems(statement.id);
         detail = { statement, items };
       } else if (report.reportType === "income_strategy" && report.referenceId) {

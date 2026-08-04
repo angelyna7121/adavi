@@ -1,6 +1,14 @@
 node_modules
+.npm-cache/
 dist
 .DS_Store
 server/public
 vite.config.ts.*
 *.tar.gz
+playwright-report/
+test-results/
+ocr-output/
+ocr-outputs/
+*.ocr.txt
+*.env
+.env*
