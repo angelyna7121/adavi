@@ -17,12 +17,15 @@ import crypto from "crypto";
 import { z } from "zod";
 import { storage } from "../services/storage";
 import { parseCSVBuffer, parseXLSXBuffer } from "../services/csvParser";
-import { parsePDFBuffer, extractPdfText } from "../services/pdfParser";
+import { parsePDFBuffer, extractPdfText, parseFinancialText } from "../services/pdfParser";
 import { ocrImageBuffer } from "../services/ocrParser";
-import { parseFinancialText } from "../services/pdfParser";
 import { extractFinancialDocument, OpenAINotConfiguredError } from "../services/financialDocumentExtractor";
 import { classifyItem } from "../services/classificationEngine";
-import * as XLSX from "xlsx";
+import { EXTRACTION_FAILURE_MESSAGE, parseNetWorthFile } from "../services/netWorthExtraction";
+import { createRequire } from "module";
+
+const require = createRequire(import.meta.url);
+const XLSX = require("xlsx") as typeof import("xlsx");
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -58,10 +61,6 @@ function requireAuth(req: Request, res: Response, next: NextFunction) {
   res.status(401).json({ message: "Unauthorized" });
 }
 
-function isPaid(user: any): boolean {
-  return user?.subscriptionStatus === "active" && (user?.planType === "monthly" || user?.planType === "annual");
-}
-
 /** Check that the first bytes of a buffer match the expected signature. */
 function verifyMagicBytes(buf: Buffer, ext: string): boolean {
   const magic = MAGIC_BYTES[ext];
@@ -89,79 +88,35 @@ async function ensureUserDir(userId: number): Promise<string> {
 /** Human-readable MIME list for error messages. */
 const ALLOWED_MIME_LIST = [...new Set(Object.values(ALLOWED_MIMES))].join(", ").toUpperCase();
 
-async function parseFinancialFile(file: Express.Multer.File, ext: string): Promise<{
-  result: Record<string, unknown>;
-  documentText: string;
-}> {
-  let result: Record<string, unknown>;
-  let documentText = "";
-
-  if (ext === "xlsx") {
-    result = parseXLSXBuffer(file.buffer) as unknown as Record<string, unknown>;
-    try {
-      const wb = XLSX.read(file.buffer, { type: "buffer" });
-      documentText = wb.SheetNames.map(name => XLSX.utils.sheet_to_csv(wb.Sheets[name])).join("\n");
-    } catch { /* best effort */ }
-  } else if (ext === "pdf") {
-    result = await parsePDFBuffer(file.buffer) as unknown as Record<string, unknown>;
-    documentText = await extractPdfText(file.buffer);
-  } else if (ext === "jpg" || ext === "png") {
-    const ocrText = await ocrImageBuffer(file.buffer);
-    documentText = ocrText;
-    const parsed = parseFinancialText(ocrText);
-    result = {
-      imageOnly: false,
-      ocrUsed: true,
-      items: parsed.items,
-      totalRows: parsed.totalRows,
-      skippedRows: parsed.skippedRows,
-      warnings: [`Text recognized from ${ext.toUpperCase()} image via OCR. Review values before saving.`, ...parsed.warnings],
-    } as unknown as Record<string, unknown>;
-  } else {
-    result = parseCSVBuffer(file.buffer) as unknown as Record<string, unknown>;
-    documentText = file.buffer.toString("utf-8");
-  }
-
-  return { result, documentText };
+function isPaid(user: any): boolean {
+  return user?.subscriptionStatus === "active" && (user?.planType === "monthly" || user?.planType === "annual");
 }
 
-function toStatementItems(result: Record<string, unknown>, originalName: string, documentId: number | null) {
-  const rawItems = Array.isArray(result.items) ? result.items as any[] : [];
-  const currentMonth = new Date().toISOString().slice(0, 7);
-  return rawItems.filter((item) => {
-    const name = String(item?.name ?? item?.description ?? item?.accountName ?? "").trim();
-    const amount = item?.amount ?? item?.currentValue;
-    return name.length > 0 && amount !== undefined && amount !== null && amount !== "" && Number.isFinite(Number(amount));
-  }).map((item) => {
-    const rawConfidence = typeof item.confidenceScore === "number" ? item.confidenceScore : item.needsReview ? 0.6 : 0.9;
-    const confidence = Math.round(rawConfidence <= 1 ? rawConfidence * 100 : rawConfidence);
-    const currentValue = Math.max(0, Math.round(Number(item.amount ?? item.currentValue ?? 0)));
-    const hasPriorValue = item.priorValue !== undefined && item.priorValue !== null && String(item.priorValue).trim() !== "";
-    const priorValue = hasPriorValue ? Math.max(0, Math.round(Number(item.priorValue))) : undefined;
-    return {
-      tempId: item.tempId ?? crypto.randomUUID(),
-      documentId,
-      sourceType: "parsed",
-      investorName: item.investorName ?? "",
-      familyName: item.familyName ?? "",
-      institutionName: item.institutionName ?? item.accountName ?? "",
-      type: item.type === "liability" ? "liability" : "asset",
-      category: item.category ?? "Other",
-      subcategory: item.subcategory ?? "",
-      name: item.name ?? item.description ?? item.accountName,
-      amount: currentValue,
-      priorValue,
-      previousAvailable: hasPriorValue,
-      changeAmount: hasPriorValue ? Math.round(Number(item.changeAmount ?? (currentValue - (priorValue ?? 0)))) : undefined,
-      reportingPeriod: item.reportingPeriod ?? item.reportingDate ?? currentMonth,
-      confidenceScore: Math.min(100, Math.max(0, confidence)),
-      verified: false,
-      sourceTextSnippet: item.sourceTextSnippet ?? "",
-      notes: item.notes ?? item.reviewReason ?? "",
-      needsReview: !!item.needsReview || confidence < 70,
-      source: originalName,
-    };
-  });
+function rowToLegacyItem(row: any, documentId: number | null, originalName: string) {
+  const previousAvailable = row.previousValue !== null && row.previousValue !== undefined;
+  return {
+    tempId: row.id ?? crypto.randomUUID(),
+    documentId,
+    sourceType: "parsed",
+    investorName: row.owner || "Primary Investor",
+    familyName: "",
+    institutionName: row.institution || row.account || "",
+    type: row.kind === "liability" ? "liability" : "asset",
+    category: row.category || "Other",
+    subcategory: "",
+    name: row.description || row.account,
+    amount: row.currentValue,
+    priorValue: previousAvailable ? row.previousValue : undefined,
+    previousAvailable,
+    changeAmount: previousAvailable ? Number(row.currentValue) - Number(row.previousValue) : undefined,
+    reportingPeriod: row.statementDate ?? new Date().toISOString().slice(0, 7),
+    confidenceScore: Math.round(Number(row.confidence ?? 0.7) * 100),
+    verified: false,
+    sourceTextSnippet: "",
+    notes: row.warnings?.join("; ") || "",
+    needsReview: row.treatment === "review_required" || Number(row.confidence ?? 0) < 0.7,
+    source: row.source || originalName,
+  };
 }
 
 // ── Multer configuration ──────────────────────────────────────────────────────
@@ -186,7 +141,6 @@ const upload = multer({
 // ── Route registration ────────────────────────────────────────────────────────
 
 export function registerDocumentRoutes(app: Express) {
-
   app.post(
     "/api/net-worth/parse",
     requireAuth,
@@ -196,12 +150,9 @@ export function registerDocumentRoutes(app: Express) {
           if (err.code === "LIMIT_FILE_SIZE") {
             return res.status(413).json({ message: `File too large — maximum size is ${MAX_FILE_SIZE_BYTES / 1024 / 1024} MB per file.` });
           }
-          if (err.code === "LIMIT_FILE_COUNT") {
-            return res.status(400).json({ message: `Too many files — maximum ${MAX_FILES_PER_REQUEST} files per request.` });
-          }
-          return res.status(400).json({ message: "This file type is not supported." });
+          return res.status(400).json({ message: "The upload could not be processed." });
         }
-        if (err) return res.status(400).json({ message: "The file could not be parsed. Please try again." });
+        if (err) return res.status(400).json({ message: "This file type is not supported." });
         next();
       });
     },
@@ -213,21 +164,37 @@ export function registerDocumentRoutes(app: Express) {
           return res.status(400).json({ message: "No files received. Send files in the 'files' field." });
         }
 
+        const owner = typeof req.body?.owner === "string" && req.body.owner.trim()
+          ? req.body.owner.trim()
+          : "Primary Investor";
+        const currency = typeof req.body?.currency === "string" && req.body.currency.trim()
+          ? req.body.currency.trim().toUpperCase()
+          : "CAD";
+
         const paid = isPaid(user);
         const userDir = paid ? await ensureUserDir(user.id) : null;
-        const documents: any[] = [];
-        const items: any[] = [];
 
-        for (const file of files) {
+        const results = await Promise.all(files.map(async (file) => {
           const ext = resolveExtension(file.mimetype, file.originalname);
           if (!ext || !verifyMagicBytes(file.buffer, ext)) {
-            documents.push({ originalName: file.originalname, status: "error", error: "File content does not match its declared type." });
-            continue;
+            return {
+              rows: [],
+              columns: [],
+              warnings: [`${file.originalname}: file content does not match a supported financial document type.`],
+              extractedTextAvailable: false,
+              files: [{
+                filename: file.originalname,
+                fileSize: file.size,
+                fileType: ext ?? "unknown",
+                status: "failed" as const,
+                rowCount: 0,
+                warnings: [],
+                error: "File content does not match its declared type.",
+              }],
+            };
           }
-
           let documentId: number | null = null;
           let storedPath: string | null = null;
-
           if (paid && userDir) {
             const storedFilename = `${crypto.randomUUID()}.${ext}`;
             storedPath = path.join(userDir, storedFilename);
@@ -246,53 +213,45 @@ export function registerDocumentRoutes(app: Express) {
           }
 
           try {
-            const { result, documentText } = await parseFinancialFile(file, ext);
-            const mapped = toStatementItems(result, file.originalname, documentId);
-            items.push(...mapped);
-
+            const result = await parseNetWorthFile(file, { owner, currency });
             if (paid && documentId) {
-              await storage.updateUploadedDocumentStatus(documentId, mapped.length ? "done" : "error");
-              if (documentText.trim().length > 0) {
-                extractFinancialDocument(documentText)
-                  .then(({ rawResponse, result: aiResult, model }) => storage.createAiExtraction({
-                    documentId: documentId!,
-                    userId: user.id,
-                    model,
-                    rawResponse,
-                    itemCount: aiResult.items.length,
-                  }))
-                  .catch((err) => {
-                    if (!(err instanceof OpenAINotConfiguredError)) {
-                      console.warn(`[ai-extract] doc ${documentId}:`, (err as Error).message);
-                    }
-                  });
-              }
+              await storage.updateUploadedDocumentStatus(documentId, result.rows.length ? "done" : "error");
             }
-
-            documents.push({
-              documentId,
-              originalName: file.originalname,
-              status: mapped.length ? "ready" : "needs-review",
-              warnings: result.warnings ?? [],
-              totalRows: result.totalRows ?? 0,
-              skippedRows: result.skippedRows ?? 0,
-              saved: paid,
-            });
-          } catch (err: any) {
+            return { ...result, documentId };
+          } catch (error) {
             if (storedPath) await fs.unlink(storedPath).catch(() => null);
-            documents.push({ documentId, originalName: file.originalname, status: "error", error: err?.message ?? "Parsing failed." });
+            throw error;
           }
-        }
+        }));
 
-        if (items.length === 0) {
+        const rows = results.flatMap((result) => result.rows);
+        const filesSummary = results.flatMap((result) => result.files);
+        const warnings = results.flatMap((result) => result.warnings);
+        const columns = results.find((result) => result.columns.length)?.columns ?? [];
+
+        if (rows.length === 0) {
           return res.status(422).json({
-            message: "We could not extract financial balances from this document. Please review the file or enter the values manually.",
-            documents,
-            items: [],
-            savedPermanently: paid,
+            message: EXTRACTION_FAILURE_MESSAGE,
+            rows: [],
+            columns,
+            files: filesSummary,
+            warnings: [EXTRACTION_FAILURE_MESSAGE, ...warnings],
           });
         }
-        res.json({ documents, items, savedPermanently: paid });
+
+        const documents = results.flatMap((result) => result.files.map((file) => ({
+          documentId: (result as any).documentId ?? null,
+          originalName: file.filename,
+          status: file.status === "success" ? "ready" : "error",
+          warnings: file.warnings,
+          error: file.error,
+          rowCount: file.rowCount,
+          saved: paid,
+          fileSize: file.fileSize,
+        })));
+        const items = rows.map((row) => rowToLegacyItem(row, null, row.source));
+
+        res.json({ rows, columns, files: filesSummary, warnings, documents, items, savedPermanently: paid });
       } catch (err) { next(err); }
     },
   );

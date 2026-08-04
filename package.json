@@ -9,6 +9,8 @@
     "build": "tsx script/build.ts",
     "start": "NODE_ENV=production node dist/index.cjs",
     "check": "tsc",
+    "test": "pnpm run test:net-worth-parser && pnpm run test:parser",
+    "test:net-worth-parser": "tsx tests/netWorthExtraction.test.ts",
     "test:e2e": "playwright test",
     "db:migrate": "tsx script/migrate.ts",
     "test:e2e:cleanup": "tsx script/cleanup-e2e.ts",

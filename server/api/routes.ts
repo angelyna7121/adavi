@@ -269,12 +269,51 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     try {
       const user = req.user as any;
       if (!isPro(user)) return res.status(403).json({ message: "Pro subscription required to save net worth reports." });
+      const reviewedRows = Array.isArray(req.body?.rows) ? req.body.rows : null;
+      if (reviewedRows && !Array.isArray(req.body?.items)) {
+        req.body.items = reviewedRows
+          .filter((row: any) => {
+            const label = `${row?.institution ?? ""} ${row?.account ?? ""} ${row?.description ?? ""}`.trim();
+            return row?.include !== false && label.length > 0 && Number.isFinite(Number(row?.currentValue));
+          })
+          .map((row: any) => {
+            const hasPrior = row.previousValue !== null && row.previousValue !== undefined && row.previousValue !== "";
+            const amount = Math.abs(Math.round(Number(row.currentValue)));
+            const priorValue = hasPrior ? Math.abs(Math.round(Number(row.previousValue))) : 0;
+            return {
+              documentId: null,
+              sourceType: "parsed",
+              investorName: row.owner || "Primary Investor",
+              familyName: "",
+              institutionName: row.institution || row.account || "",
+              type: row.kind === "liability" ? "liability" : "asset",
+              category: row.category || "Other",
+              subcategory: "",
+              name: [row.institution, row.account, row.description].filter(Boolean).join(" - "),
+              amount,
+              priorValue,
+              changeAmount: hasPrior ? amount - priorValue : 0,
+              reportingPeriod: row.statementDate || req.body?.reportingPeriod || "",
+              confidenceScore: Math.round(Number(row.confidence ?? 1) * 100),
+              verified: false,
+              sourceTextSnippet: "",
+              notes: JSON.stringify({
+                owner: row.owner || "Primary Investor",
+                previousValue: hasPrior ? row.previousValue : null,
+                source: row.source || "",
+                currency: row.currency || "CAD",
+                treatment: row.treatment || "included",
+                confidence: row.confidence ?? 1,
+              }),
+            };
+          });
+      }
       const bodySchema = z.object({
         title: z.string().optional(),
         familyName: z.string().optional().default(""),
         reportingPeriod: z.string().optional().default(""),
-        totalAssets: z.number().int().min(0),
-        totalLiabilities: z.number().int().min(0),
+        totalAssets: z.number().finite().min(0),
+        totalLiabilities: z.number().finite().min(0),
         items: z.array(z.object({
           documentId: z.number().int().optional().nullable(),
           sourceType: z.enum(["parsed", "manual"]).default("manual"),
@@ -285,8 +324,8 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
           category: z.string().optional().default("Other"),
           subcategory: z.string().optional().default(""),
           name: z.string().min(1),
-          amount: z.number().int().min(0),
-          priorValue: z.number().int().min(0).optional().default(0),
+          amount: z.number().finite().min(0),
+          priorValue: z.number().finite().min(0).optional().default(0),
           changeAmount: z.number().int().optional().default(0),
           reportingPeriod: z.string().optional().default(""),
           confidenceScore: z.number().int().min(0).max(100).optional().default(100),
@@ -296,6 +335,9 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         })).default([]),
       });
       const parsed = bodySchema.parse(req.body);
+      if (parsed.items.length === 0) {
+        return res.status(400).json({ message: "No valid net worth rows were provided." });
+      }
       const statement = await storage.getOrCreateNetWorthStatement(user.id);
       const rows = parsed.items.map((item) => {
         const { type: enforcedType, category: enforcedCategory } = classifyItem(item.name, item.category, item.type);
@@ -311,7 +353,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
           category: enforcedCategory,
           subcategory: item.subcategory || null,
           name: item.name,
-          amount: item.amount,
+          amount: Math.round(item.amount),
           priorValue: item.priorValue,
           changeAmount: item.changeAmount || item.amount - item.priorValue,
           reportingPeriod: item.reportingPeriod || parsed.reportingPeriod || null,

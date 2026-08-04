@@ -43,6 +43,8 @@ export interface IStorage {
 
   // Net Worth
   getOrCreateNetWorthStatement(userId: number): Promise<NetWorthStatement>;
+  createNetWorthStatement(data: InsertNetWorthStatement): Promise<NetWorthStatement>;
+  getNetWorthStatement(id: number, userId: number): Promise<NetWorthStatement | undefined>;
   getNetWorthItems(statementId: number): Promise<NetWorthItem[]>;
   addNetWorthItem(data: InsertNetWorthItem): Promise<NetWorthItem>;
   replaceNetWorthItems(statementId: number, userId: number, items: InsertNetWorthItem[]): Promise<NetWorthItem[]>;
@@ -217,6 +219,22 @@ export class DatabaseStorage implements IStorage {
       .values({ userId, title: "My Net Worth" })
       .returning();
     return created;
+  }
+
+  async createNetWorthStatement(data: InsertNetWorthStatement): Promise<NetWorthStatement> {
+    const [created] = await db
+      .insert(netWorthStatements)
+      .values(data)
+      .returning();
+    return created;
+  }
+
+  async getNetWorthStatement(id: number, userId: number): Promise<NetWorthStatement | undefined> {
+    const [statement] = await db
+      .select()
+      .from(netWorthStatements)
+      .where(and(eq(netWorthStatements.id, id), eq(netWorthStatements.userId, userId)));
+    return statement;
   }
 
   async getNetWorthItems(statementId: number): Promise<NetWorthItem[]> {

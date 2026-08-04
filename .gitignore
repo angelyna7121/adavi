@@ -1,4 +1,6 @@
 node_modules
+.npm-cache/
+.corepack/
 dist
 .DS_Store
 server/public
@@ -12,8 +14,13 @@ statements-private/
 *.statement.pdf
 *.ocr.txt
 *.ocr.png
+ocr-output/
+ocr-outputs/
 playwright-report/
 test-results/
+
+# Environment and secret files.
+*.env
 .env
 .env.*
 !.env.example

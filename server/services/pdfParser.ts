@@ -261,7 +261,7 @@ function parseStatementRow(line: string, context: SectionContext, sectionLabel: 
 
   if (labelEndIndex === undefined || labelEndIndex <= 0) return null;
 
-  const label = line.slice(0, labelEndIndex).trim().replace(/[\-_:]+$/, "").trim();
+  const label = line.slice(0, labelEndIndex).trim().replace(/[\-_:($\s]+$/, "").trim();
   if (!label || SKIP_LINE_RE.test(label)) return null;
 
   const valueStartIndex = firstCurrency >= 0
