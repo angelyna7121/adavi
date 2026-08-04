@@ -14,6 +14,9 @@ importers:
       '@jridgewell/trace-mapping':
         specifier: ^0.3.25
         version: 0.3.31
+      '@napi-rs/canvas':
+        specifier: 0.1.80
+        version: 0.1.80
       '@radix-ui/react-accordion':
         specifier: ^1.2.4
         version: 1.2.15(@types/react-dom@18.3.7(@types/react@18.3.31))(@types/react@18.3.31)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
@@ -98,6 +101,9 @@ importers:
       '@tanstack/react-query':
         specifier: ^5.60.5
         version: 5.101.2(react@18.3.1)
+      '@tesseract.js-data/eng':
+        specifier: 1.0.0
+        version: 1.0.0
       '@types/multer':
         specifier: ^2.1.0
         version: 2.2.0
@@ -1833,6 +1839,9 @@ packages:
     resolution: {integrity: sha512-seDkr6kzGzX1okaaTtZPtgA688CDPlXUz1C6xSg0ESqn04Vuc8tlrYms1s3de+znBqhPVxFRfpAfUf+6XvfPWg==}
     peerDependencies:
       react: ^18 || ^19
+
+  '@tesseract.js-data/eng@1.0.0':
+    resolution: {tarball: https://registry.npmjs.org/@tesseract.js-data/eng/-/eng-1.0.0.tgz}
 
   '@types/babel__core@7.20.5':
     resolution: {integrity: sha512-qoQprZvz5wQFJwMDqeseRXWv3rqMvhgpbXFfVyWhbx9X47POIA6i/+dXefEmZKoAgOaTdaIgNSMqMIU61yRyzA==}
@@ -4818,6 +4827,8 @@ snapshots:
     dependencies:
       '@tanstack/query-core': 5.101.2
       react: 18.3.1
+
+  '@tesseract.js-data/eng@1.0.0': {}
 
   '@types/babel__core@7.20.5':
     dependencies:

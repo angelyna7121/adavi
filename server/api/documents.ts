@@ -128,7 +128,11 @@ async function parseFinancialFile(file: Express.Multer.File, ext: string): Promi
 function toStatementItems(result: Record<string, unknown>, originalName: string, documentId: number | null) {
   const rawItems = Array.isArray(result.items) ? result.items as any[] : [];
   const currentMonth = new Date().toISOString().slice(0, 7);
-  return rawItems.map((item) => {
+  return rawItems.filter((item) => {
+    const name = String(item?.name ?? item?.description ?? item?.accountName ?? "").trim();
+    const amount = item?.amount ?? item?.currentValue;
+    return name.length > 0 && amount !== undefined && amount !== null && amount !== "" && Number.isFinite(Number(amount));
+  }).map((item) => {
     const rawConfidence = typeof item.confidenceScore === "number" ? item.confidenceScore : item.needsReview ? 0.6 : 0.9;
     const confidence = Math.round(rawConfidence <= 1 ? rawConfidence * 100 : rawConfidence);
     const currentValue = Math.max(0, Math.round(Number(item.amount ?? item.currentValue ?? 0)));
@@ -138,13 +142,13 @@ function toStatementItems(result: Record<string, unknown>, originalName: string,
       tempId: item.tempId ?? crypto.randomUUID(),
       documentId,
       sourceType: "parsed",
-      investorName: item.investorName ?? "Primary Investor",
+      investorName: item.investorName ?? "",
       familyName: item.familyName ?? "",
-      institutionName: item.institutionName ?? item.accountName ?? originalName.replace(/\.[^.]+$/, ""),
+      institutionName: item.institutionName ?? item.accountName ?? "",
       type: item.type === "liability" ? "liability" : "asset",
       category: item.category ?? "Other",
       subcategory: item.subcategory ?? "",
-      name: item.name ?? item.description ?? "Review item",
+      name: item.name ?? item.description ?? item.accountName,
       amount: currentValue,
       priorValue,
       previousAvailable: hasPriorValue,
@@ -247,7 +251,7 @@ export function registerDocumentRoutes(app: Express) {
             items.push(...mapped);
 
             if (paid && documentId) {
-              await storage.updateUploadedDocumentStatus(documentId, "done");
+              await storage.updateUploadedDocumentStatus(documentId, mapped.length ? "done" : "error");
               if (documentText.trim().length > 0) {
                 extractFinancialDocument(documentText)
                   .then(({ rawResponse, result: aiResult, model }) => storage.createAiExtraction({
@@ -280,6 +284,14 @@ export function registerDocumentRoutes(app: Express) {
           }
         }
 
+        if (items.length === 0) {
+          return res.status(422).json({
+            message: "We could not extract financial balances from this document. Please review the file or enter the values manually.",
+            documents,
+            items: [],
+            savedPermanently: paid,
+          });
+        }
         res.json({ documents, items, savedPermanently: paid });
       } catch (err) { next(err); }
     },
