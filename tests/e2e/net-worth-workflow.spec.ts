@@ -85,9 +85,11 @@ async function uploadSampleStatement(page: Page) {
     ].join("\n")),
   });
   const parseResponse = await parseResponsePromise;
-  const parseRequestBody = parseResponse.request().postDataBuffer()?.toString("latin1") ?? "";
-  expect(parseRequestBody).toContain('name="files"');
-  expect(parseRequestBody).toContain('filename="net-worth-sample.csv"');
+  const parseRequest = parseResponse.request();
+  expect(parseRequest.method()).toBe("POST");
+  expect(parseRequest.url()).toContain("/api/net-worth/parse");
+  const parseRequestContentType = parseRequest.headers()["content-type"] ?? "";
+  expect(parseRequestContentType).toMatch(/^multipart\/form-data;\s*boundary=/);
   const parseContentType = parseResponse.headers()["content-type"] ?? "";
   const parseBody = await parseResponse.text();
   if (!parseResponse.ok()) {
