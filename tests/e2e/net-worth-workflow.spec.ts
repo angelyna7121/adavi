@@ -85,8 +85,32 @@ async function uploadSampleStatement(page: Page) {
     ].join("\n")),
   });
   const parseResponse = await parseResponsePromise;
-  expect(parseResponse.ok()).toBeTruthy();
-  const parsePayload = await parseResponse.json();
+  const parseContentType = parseResponse.headers()["content-type"] ?? "";
+  const parseBody = await parseResponse.text();
+  if (!parseResponse.ok()) {
+    throw new Error([
+      "/api/net-worth/parse returned a non-OK response.",
+      `HTTP status: ${parseResponse.status()} ${parseResponse.statusText()}`,
+      `Response content type: ${parseContentType || "(none)"}`,
+      `Page URL: ${page.url()}`,
+      "Complete response body:",
+      parseBody || "(empty)",
+    ].join("\n"));
+  }
+
+  let parsePayload: any;
+  try {
+    parsePayload = JSON.parse(parseBody);
+  } catch (error) {
+    throw new Error([
+      "/api/net-worth/parse returned OK but the body was not valid JSON.",
+      `HTTP status: ${parseResponse.status()} ${parseResponse.statusText()}`,
+      `Response content type: ${parseContentType || "(none)"}`,
+      `Page URL: ${page.url()}`,
+      "Complete response body:",
+      parseBody || "(empty)",
+    ].join("\n"));
+  }
   console.log("[e2e] /api/net-worth/parse response", JSON.stringify({
     documents: parsePayload.documents,
     items: parsePayload.items,
