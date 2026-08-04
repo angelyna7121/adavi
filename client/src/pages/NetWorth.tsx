@@ -479,8 +479,10 @@ export default function NetWorth() {
   });
 
   function handleFiles(selected: FileList | File[]) {
+    const files = Array.from(selected);
+    if (files.length === 0) return;
     setError("");
-    parseMutation.mutate(selected);
+    parseMutation.mutate(files);
   }
 
   function updateRow(id: string, patch: Partial<ReviewRow>) {
