@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { parseFinancialText } from "../server/services/pdfParser";
 import { parseMoney, validateNetWorthRows, type ExtractedNetWorthRow } from "../server/services/netWorthExtraction";
 
@@ -55,10 +55,11 @@ const validRows = validateNetWorthRows([
 assert.deepEqual(validRows.map((validRow) => validRow.id), ["valid-null-previous"]);
 assert.equal(validRows[0].previousValue, null);
 
-const lockfile = readFileSync("package-lock.json", "utf8");
-assert.match(lockfile, /"pdf-parse": "1\.1\.1"/);
-assert.match(lockfile, /"node_modules\/pdf-parse"[\s\S]*"version": "1\.1\.1"/);
-assert.doesNotMatch(lockfile, /"node_modules\/pdfjs-dist"/);
-assert.doesNotMatch(lockfile, /"node_modules\/@napi-rs\/canvas"/);
+const packageJson = readFileSync("package.json", "utf8");
+assert.match(packageJson, /"packageManager": "pnpm@9\.15\.9"/);
+assert.doesNotMatch(packageJson, /"pdf-parse"/);
+assert.match(packageJson, /"pdfjs-dist": "5\.4\.296"/);
+assert.ok(existsSync("pnpm-lock.yaml"));
+assert.equal(existsSync("package-lock.json"), false);
 
 console.log("Net Worth extraction regression tests passed.");

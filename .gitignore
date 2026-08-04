@@ -1,14 +1,26 @@
 node_modules
 .npm-cache/
+.corepack/
 dist
 .DS_Store
 server/public
 vite.config.ts.*
 *.tar.gz
-playwright-report/
-test-results/
+
+# Never commit private source statements or generated OCR/test artifacts.
+uploads/
+private-statements/
+statements-private/
+*.statement.pdf
+*.ocr.txt
+*.ocr.png
 ocr-output/
 ocr-outputs/
-*.ocr.txt
+playwright-report/
+test-results/
+
+# Environment and secret files.
 *.env
-.env*
+.env
+.env.*
+!.env.example

@@ -34,12 +34,20 @@ function requireAuth(req: Request, res: Response, next: NextFunction) {
 }
 
 function isPro(user: any): boolean {
-  return user?.subscriptionStatus === "active" || user?.subscriptionStatus === "trialing";
+  return user?.subscriptionStatus === "active" && (user?.planType === "monthly" || user?.planType === "annual");
 }
 
 function safeUser(user: any): SafeUser {
-  const { passwordHash, googleId, ...safe } = user;
+  const { passwordHash, ...safe } = user;
   return safe;
+}
+
+async function trackEventSafe(eventName: string, userId?: number, metadata?: string): Promise<void> {
+  try {
+    await storage.trackEvent(eventName, userId, metadata);
+  } catch (err) {
+    console.warn(`[analytics] Failed to track ${eventName}:`, err);
+  }
 }
 
 export async function registerRoutes(httpServer: Server, app: Express): Promise<Server> {
@@ -68,7 +76,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       if (existing) return res.status(400).json({ message: "An account with this email already exists." });
       const user = await storage.createUser(input.email, input.password);
       await storage.upsertUserProfile(user.id, { onboardingCompleted: false });
-      await storage.trackEvent("signup_completed", user.id);
+      await trackEventSafe("signup_completed", user.id);
       // Regenerate session to prevent session fixation attacks
       req.session.regenerate((regenErr) => {
         if (regenErr) return next(regenErr);
@@ -92,7 +100,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         if (regenErr) return next(regenErr);
         req.login(user, async (loginErr) => {
           if (loginErr) return next(loginErr);
-          await storage.trackEvent("login_completed", user.id);
+          await trackEventSafe("login_completed", user.id);
           const profile = await storage.getUserProfile(user.id);
           res.json({ ...safeUser(user), profile: profile ?? null });
         });
@@ -119,7 +127,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       passport.authenticate("google", { failureRedirect: "/login?error=google_failed" }),
       async (req, res) => {
         const user = req.user as any;
-        await storage.trackEvent("login_completed", user.id, JSON.stringify({ method: "google" }));
+        await trackEventSafe("login_completed", user.id, JSON.stringify({ method: "google" }));
         const profile = await storage.getUserProfile(user.id);
         if (!profile || !profile.onboardingCompleted) return res.redirect("/onboarding");
         res.redirect("/dashboard");
@@ -261,78 +269,148 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     try {
       const user = req.user as any;
       if (!isPro(user)) return res.status(403).json({ message: "Pro subscription required to save net worth reports." });
-      const rowSchema = z.object({
-        include: z.boolean().default(true),
-        owner: z.string().optional().default("Primary Investor"),
-        category: z.string().optional().default("Other"),
-        institution: z.string().optional().default(""),
-        account: z.string().optional().default(""),
-        description: z.string().optional().default(""),
-        currentValue: z.number().finite(),
-        previousValue: z.number().finite().nullable().optional(),
-        kind: z.enum(["asset", "liability"]),
-        source: z.string().optional().default(""),
-        currency: z.string().optional().default("CAD"),
-        treatment: z.string().optional().default("included"),
-        confidence: z.number().optional().default(1),
-      });
+      const reviewedRows = Array.isArray(req.body?.rows) ? req.body.rows : null;
+      if (reviewedRows && !Array.isArray(req.body?.items)) {
+        req.body.items = reviewedRows
+          .filter((row: any) => {
+            const label = `${row?.institution ?? ""} ${row?.account ?? ""} ${row?.description ?? ""}`.trim();
+            return row?.include !== false && label.length > 0 && Number.isFinite(Number(row?.currentValue));
+          })
+          .map((row: any) => {
+            const hasPrior = row.previousValue !== null && row.previousValue !== undefined && row.previousValue !== "";
+            const amount = Math.abs(Math.round(Number(row.currentValue)));
+            const priorValue = hasPrior ? Math.abs(Math.round(Number(row.previousValue))) : 0;
+            return {
+              documentId: null,
+              sourceType: "parsed",
+              investorName: row.owner || "Primary Investor",
+              familyName: "",
+              institutionName: row.institution || row.account || "",
+              type: row.kind === "liability" ? "liability" : "asset",
+              category: row.category || "Other",
+              subcategory: "",
+              name: [row.institution, row.account, row.description].filter(Boolean).join(" - "),
+              amount,
+              priorValue,
+              changeAmount: hasPrior ? amount - priorValue : 0,
+              reportingPeriod: row.statementDate || req.body?.reportingPeriod || "",
+              confidenceScore: Math.round(Number(row.confidence ?? 1) * 100),
+              verified: false,
+              sourceTextSnippet: "",
+              notes: JSON.stringify({
+                owner: row.owner || "Primary Investor",
+                previousValue: hasPrior ? row.previousValue : null,
+                source: row.source || "",
+                currency: row.currency || "CAD",
+                treatment: row.treatment || "included",
+                confidence: row.confidence ?? 1,
+              }),
+            };
+          });
+      }
       const bodySchema = z.object({
-        title: z.string().optional().default("Net Worth Statement"),
-        totalAssets: z.number().finite().default(0),
-        totalLiabilities: z.number().finite().default(0),
-        rows: z.array(rowSchema).optional(),
+        title: z.string().optional(),
+        familyName: z.string().optional().default(""),
+        reportingPeriod: z.string().optional().default(""),
+        totalAssets: z.number().finite().min(0),
+        totalLiabilities: z.number().finite().min(0),
+        items: z.array(z.object({
+          documentId: z.number().int().optional().nullable(),
+          sourceType: z.enum(["parsed", "manual"]).default("manual"),
+          investorName: z.string().optional().default("Primary Investor"),
+          familyName: z.string().optional().default(""),
+          institutionName: z.string().optional().default(""),
+          type: z.enum(["asset", "liability"]),
+          category: z.string().optional().default("Other"),
+          subcategory: z.string().optional().default(""),
+          name: z.string().min(1),
+          amount: z.number().finite().min(0),
+          priorValue: z.number().finite().min(0).optional().default(0),
+          changeAmount: z.number().int().optional().default(0),
+          reportingPeriod: z.string().optional().default(""),
+          confidenceScore: z.number().int().min(0).max(100).optional().default(100),
+          verified: z.boolean().optional().default(false),
+          sourceTextSnippet: z.string().optional().default(""),
+          notes: z.string().optional().default(""),
+        })).default([]),
       });
-      const { title, totalAssets, totalLiabilities, rows } = bodySchema.parse(req.body);
-      const validRows = (rows ?? []).filter((row) => {
-        const label = `${row.institution} ${row.account} ${row.description}`.trim();
-        return row.include && label.length > 0 && Number.isFinite(row.currentValue);
-      });
-      if (validRows.length === 0) {
+      const parsed = bodySchema.parse(req.body);
+      if (parsed.items.length === 0) {
         return res.status(400).json({ message: "No valid net worth rows were provided." });
       }
-
-      const statement = await storage.createNetWorthStatement({
-        userId: user.id,
-        title,
-        totalAssets: Math.round(totalAssets),
-        totalLiabilities: Math.round(totalLiabilities),
-        netWorth: Math.round(totalAssets - totalLiabilities),
-      });
-
-      const updated = await storage.updateNetWorthTotals(statement.id, Math.round(totalAssets), Math.round(totalLiabilities));
-
-      await Promise.all(validRows.map((row) => {
-        const name = [row.institution, row.account, row.description].filter(Boolean).join(" - ");
-        const notes = JSON.stringify({
-          owner: row.owner,
-          previousValue: row.previousValue ?? null,
-          source: row.source,
-          currency: row.currency,
-          treatment: row.treatment,
-          confidence: row.confidence,
-        });
-        return storage.addNetWorthItem({
+      const statement = await storage.getOrCreateNetWorthStatement(user.id);
+      const rows = parsed.items.map((item) => {
+        const { type: enforcedType, category: enforcedCategory } = classifyItem(item.name, item.category, item.type);
+        return {
           statementId: statement.id,
           userId: user.id,
-          type: row.kind,
-          category: row.category || "Other",
-          name,
-          amount: Math.abs(Math.round(row.currentValue)),
-          notes,
-        });
-      }));
+          documentId: item.documentId ?? null,
+          sourceType: item.sourceType,
+          investorName: item.investorName || "Primary Investor",
+          familyName: item.familyName || parsed.familyName || null,
+          institutionName: item.institutionName || null,
+          type: enforcedType,
+          category: enforcedCategory,
+          subcategory: item.subcategory || null,
+          name: item.name,
+          amount: Math.round(item.amount),
+          priorValue: item.priorValue,
+          changeAmount: item.changeAmount || item.amount - item.priorValue,
+          reportingPeriod: item.reportingPeriod || parsed.reportingPeriod || null,
+          confidenceScore: item.confidenceScore,
+          verified: item.verified,
+          sourceTextSnippet: item.sourceTextSnippet || null,
+          notes: item.notes || null,
+        };
+      });
+      const createdItems = await storage.replaceNetWorthItems(statement.id, user.id, rows);
+      const totalAssets = createdItems.filter(i => i.type === "asset").reduce((sum, i) => sum + i.amount, 0);
+      const totalLiabilities = createdItems.filter(i => i.type === "liability").reduce((sum, i) => sum + i.amount, 0);
+      const updated = await storage.updateNetWorthTotals(statement.id, totalAssets, totalLiabilities);
 
-      await storage.createReport({
+      await storage.upsertInvestorProfiles(user.id, createdItems.map((item) => ({
         userId: user.id,
+        investorName: item.investorName || "Primary Investor",
+        familyName: item.familyName,
+      })));
+
+      const existing = await storage.getReports(user.id);
+      const nwReport = existing.find(r => r.reportType === "net_worth");
+      if (!nwReport) {
+        await storage.createReport({
+          userId: user.id,
+          reportType: "net_worth",
+          title: "Net Worth Summary",
+          referenceId: statement.id,
+          status: "generated",
+        });
+      }
+      await storage.createReportSnapshot({
+        userId: user.id,
+        statementId: statement.id,
         reportType: "net_worth",
-        title,
-        referenceId: statement.id,
-        status: "generated",
+        title: parsed.title || "Statement of Net Worth",
+        snapshotJson: JSON.stringify({
+          statement: updated,
+          items: createdItems,
+          familyName: parsed.familyName,
+          reportingPeriod: parsed.reportingPeriod,
+          generatedAt: new Date().toISOString(),
+        }),
       });
       await storage.trackEvent("net_worth_saved", user.id);
 
-      res.json(updated);
-    } catch (err) { next(err); }
+      res.json({ statement: updated, items: createdItems });
+    } catch (err) {
+      if (err instanceof z.ZodError) return res.status(400).json({ message: err.errors[0].message });
+      next(err);
+    }
+  });
+
+  app.post("/api/net-worth/export-check", requireAuth, async (req, res) => {
+    const user = req.user as any;
+    if (!isPro(user)) return res.status(403).json({ message: "Premium subscription required to print or download net worth reports." });
+    res.json({ ok: true });
   });
 
   // ── Income Strategy ───────────────────────────────────────────
@@ -410,8 +488,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
 
       let detail: any = null;
       if (report.reportType === "net_worth" && report.referenceId) {
-        const statement = await storage.getNetWorthStatement(report.referenceId, user.id)
-          ?? await storage.getOrCreateNetWorthStatement(user.id);
+        const statement = await storage.getOrCreateNetWorthStatement(user.id);
         const items = await storage.getNetWorthItems(statement.id);
         detail = { statement, items };
       } else if (report.reportType === "income_strategy" && report.referenceId) {

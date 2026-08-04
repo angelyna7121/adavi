@@ -1,134 +1,99 @@
-/**
- * OCR pipeline — Tesseract.js v7 for images, ImageMagick + Ghostscript for scanned PDFs.
- *
- * Entry points:
- *   ocrImageBuffer(buf)           → recognized text (for JPG / PNG uploads)
- *   ocrScannedPdfBuffer(pdfBuf)   → recognized text from all pages of a scanned PDF
- *
- * Both functions return raw text ready to be fed into parseFinancialText().
- */
+/** Offline OCR for uploaded images and scanned PDFs. */
+import { createWorker } from "tesseract.js";
+import { createRequire } from "node:module";
+import path from "node:path";
 
-import { createRequire } from "module";
-import { execFile } from "child_process";
-import { promisify } from "util";
-import os from "os";
-import path from "path";
-import fs from "fs/promises";
-
-const execFileAsync = promisify(execFile);
-const _require = createRequire(import.meta.url);
-
-// ── Tesseract.js v7 — CJS import ─────────────────────────────────────────────
-// tesseract.js exports `{ createWorker, ... }` as CJS default or named exports.
-// Use createRequire so tsx/ESM interop works correctly.
-const tesseractMod = _require("tesseract.js");
-const createWorker: (
-  lang: string,
-  oem?: number,
-  opts?: Record<string, unknown>
-) => Promise<{
-  recognize: (img: Buffer | string) => Promise<{ data: { text: string } }>;
-  terminate: () => Promise<void>;
-}> = tesseractMod.createWorker ?? tesseractMod.default?.createWorker ?? tesseractMod;
-
-// Language data cache directory — persisted across restarts
-const TESS_CACHE = path.join(os.tmpdir(), "tessdata_cache");
-
-// ── Constants ─────────────────────────────────────────────────────────────────
-/** Max PDF pages to OCR (avoids runaway processing for large scans). */
+// The server bundle is CommonJS on Vercel, so avoid import.meta.url here.
+const require = createRequire(path.join(process.cwd(), "package.json"));
 const MAX_PAGES = 12;
-/** ImageMagick render density (DPI). Higher → better OCR, slower. */
-const DENSITY = 200;
+const SCALE = 2.5;
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
+function assetPath(specifier: string): string {
+  return require.resolve(specifier);
+}
 
-/**
- * Run Tesseract.js on a single image buffer.
- * Returns the recognized text string.
- */
-async function tesseractRecognize(imgBuf: Buffer): Promise<string> {
-  await fs.mkdir(TESS_CACHE, { recursive: true });
+/** All OCR assets are npm dependencies bundled into the deployment. */
+async function recognize(image: Buffer): Promise<string> {
+  const workerPath = assetPath("tesseract.js/src/worker-script/node/index.js");
+  const corePath = assetPath("tesseract.js-core/tesseract-core.wasm.js");
+  const trainedData = assetPath("@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz");
   const worker = await createWorker("eng", 1, {
-    cachePath: TESS_CACHE,
-    // Suppress verbose logging from the worker
+    workerPath,
+    corePath,
+    langPath: path.dirname(trainedData),
+    cacheMethod: "none",
+    gzip: true,
     logger: () => {},
   });
   try {
-    const { data } = await worker.recognize(imgBuf);
-    return data.text ?? "";
+    return (await worker.recognize(image)).data.text ?? "";
   } finally {
-    await worker.terminate().catch(() => {});
+    await worker.terminate();
   }
 }
 
-/**
- * Use ImageMagick (with Ghostscript backend) to render one PDF page to a PNG buffer.
- * @param pdfPath   Path to the PDF file on disk
- * @param pageIndex 0-based page index
- */
-async function renderPdfPageToPng(pdfPath: string, pageIndex: number): Promise<Buffer | null> {
-  try {
-    const result = await execFileAsync(
-      "magick",
-      [
-        "-density", String(DENSITY),
-        `${pdfPath}[${pageIndex}]`,
-        "-background", "white",
-        "-alpha", "remove",
-        "PNG:-",  // stream PNG to stdout
-      ],
-      { encoding: "buffer", maxBuffer: 80 * 1024 * 1024 }
-    );
-    // execFile with encoding:'buffer' puts output in stdout
-    return (result as unknown as { stdout: Buffer }).stdout;
-  } catch {
-    return null;
-  }
-}
-
-// ── Public API ────────────────────────────────────────────────────────────────
-
-/**
- * OCR a raw image buffer (JPG or PNG).
- * Returns the extracted text.
- */
 export async function ocrImageBuffer(buf: Buffer): Promise<string> {
-  return tesseractRecognize(buf);
+  return recognize(buf);
 }
 
-/**
- * OCR a scanned PDF by:
- *  1. Writing the PDF to a temp file
- *  2. Rendering each page with ImageMagick+GS to PNG
- *  3. Running Tesseract.js on each page
- *  4. Concatenating the text
- *
- * @param pdfBuf    PDF file contents as a Buffer
- * @param pageCount Number of pages to process (capped at MAX_PAGES)
- */
-export async function ocrScannedPdfBuffer(
-  pdfBuf: Buffer,
-  pageCount: number
-): Promise<string> {
-  // Write PDF to a temp file so ImageMagick can reference it by path + page index
-  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "pdf-ocr-"));
-  const pdfPath = path.join(tmpDir, "doc.pdf");
+async function imageObjectToPng(image: any): Promise<Buffer | null> {
+  if (!image?.data || !image.width || !image.height) return null;
+  const { createCanvas, ImageData } = await import("@napi-rs/canvas");
+  const canvas = createCanvas(image.width, image.height);
+  const context = canvas.getContext("2d");
+  const rgba = image.data.length === image.width * image.height * 4
+    ? new Uint8ClampedArray(image.data)
+    : null;
+  if (!rgba) return null;
+  context.putImageData(new ImageData(rgba, image.width, image.height), 0, 0);
+  return canvas.toBuffer("image/png");
+}
+
+async function pageImages(page: any, pdfjs: any): Promise<Buffer[]> {
+  const operatorList = await page.getOperatorList();
+  const names = operatorList.fnArray
+    .map((fn: number, index: number) => fn === pdfjs.OPS.paintImageXObject ? operatorList.argsArray[index]?.[0] : null)
+    .filter(Boolean);
+  const images: Buffer[] = [];
+  for (const name of [...new Set<string>(names)]) {
+    try {
+      const object = await new Promise<any>((resolve) => page.objs.get(name, resolve));
+      const png = await imageObjectToPng(object);
+      if (png && png.length > 1_000) images.push(png);
+    } catch { /* malformed embedded image; rendered page remains available */ }
+  }
+  return images;
+}
+
+async function renderPage(page: any): Promise<Buffer> {
+  const { createCanvas } = await import("@napi-rs/canvas");
+  const viewport = page.getViewport({ scale: SCALE });
+  const canvas = createCanvas(Math.ceil(viewport.width), Math.ceil(viewport.height));
+  await page.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
+  return canvas.toBuffer("image/png");
+}
+
+/** Extract embedded page images first, then render the whole page as fallback. */
+export async function ocrScannedPdfBuffer(pdfBuf: Buffer, pageCount: number): Promise<string> {
+  const pdfjs: any = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const document = await pdfjs.getDocument({
+    data: new Uint8Array(pdfBuf), disableWorker: true, useWorkerFetch: false,
+    isEvalSupported: false, useSystemFonts: true,
+  }).promise;
   try {
-    await fs.writeFile(pdfPath, pdfBuf);
-
-    const pagesToProcess = Math.min(pageCount, MAX_PAGES);
-    const pageTexts: string[] = [];
-
-    for (let i = 0; i < pagesToProcess; i++) {
-      const pngBuf = await renderPdfPageToPng(pdfPath, i);
-      if (!pngBuf || pngBuf.length < 1000) continue;  // blank/failed render
-      const text = await tesseractRecognize(pngBuf);
-      if (text.trim()) pageTexts.push(text.trim());
+    const texts: string[] = [];
+    const count = Math.min(document.numPages, pageCount || document.numPages, MAX_PAGES);
+    for (let number = 1; number <= count; number++) {
+      const page = await document.getPage(number);
+      const embedded = await pageImages(page, pdfjs);
+      let pageText = "";
+      for (const image of embedded) pageText += `\n${await recognize(image)}`;
+      if (pageText.replace(/\s/g, "").length < 20) pageText = await recognize(await renderPage(page));
+      if (pageText.trim()) texts.push(pageText.trim());
+      page.cleanup();
     }
-
-    return pageTexts.join("\n\n");
+    return texts.join("\n\n");
   } finally {
-    // Clean up temp files
-    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+    await document.destroy();
   }
 }
