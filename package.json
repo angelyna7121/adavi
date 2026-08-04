@@ -9,14 +9,15 @@
     "build": "tsx script/build.ts",
     "start": "NODE_ENV=production node dist/index.cjs",
     "check": "tsc",
-    "test": "pnpm run test:net-worth-parser && pnpm run test:parser",
+    "test": "pnpm run test:net-worth-parser && pnpm run test:parser && pnpm run test:auth",
     "test:net-worth-parser": "tsx tests/netWorthExtraction.test.ts",
     "test:e2e": "playwright test",
     "db:migrate": "tsx script/migrate.ts",
     "test:e2e:cleanup": "tsx script/cleanup-e2e.ts",
     "test:pdf-production": "tsx script/verify-pdf-production.ts",
     "db:push": "drizzle-kit push",
-    "test:parser": "tsx --test tests/pdfParser.test.ts"
+    "test:parser": "tsx --test tests/pdfParser.test.ts",
+    "test:auth": "tsx --test tests/googleOAuthCallback.test.ts"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.10.0",

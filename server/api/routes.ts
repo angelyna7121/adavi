@@ -1,7 +1,7 @@
 import type { Express, Request, Response, NextFunction } from "express";
 import type { Server } from "http";
 import { storage } from "../services/storage";
-import { passport, googleAuthConfigured } from "../auth";
+import { passport, googleAuthConfigured, getGoogleCallbackURL } from "../auth";
 import { z } from "zod";
 import {
   insertUserSchema, insertWaitlistSchema, insertIncomeStrategySchema,
@@ -121,10 +121,20 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
 
   // ── Auth: Google OAuth ────────────────────────────────────────
   if (googleAuthConfigured) {
-    app.get("/api/auth/google", passport.authenticate("google", { scope: ["email", "profile"] }));
+    app.get("/api/auth/google", (req, res, next) => {
+      passport.authenticate("google", {
+        scope: ["email", "profile"],
+        callbackURL: getGoogleCallbackURL(req),
+      } as any)(req, res, next);
+    });
     app.get(
       "/api/auth/google/callback",
-      passport.authenticate("google", { failureRedirect: "/login?error=google_failed" }),
+      (req, res, next) => {
+        passport.authenticate("google", {
+          failureRedirect: "/login?error=google_failed",
+          callbackURL: getGoogleCallbackURL(req),
+        } as any)(req, res, next);
+      },
       async (req, res) => {
         const user = req.user as any;
         await trackEventSafe("login_completed", user.id, JSON.stringify({ method: "google" }));
@@ -143,8 +153,9 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
 
     // Compute the same callback URL that auth/index.ts would use
     const callbackURL = (() => {
+      return getGoogleCallbackURL(req);
       if (google.callbackUrl) return google.callbackUrl;
-      if (appConfig.publicUrl) return `${appConfig.publicUrl.replace(/\/$/, "")}/api/auth/google/callback`;
+      if (appConfig.publicUrl) return `${appConfig.publicUrl!.replace(/\/$/, "")}/api/auth/google/callback`;
       const domain = appConfig.replitDomains.split(",")[0].trim();
       if (domain) return `https://${domain}/api/auth/google/callback`;
       return "(relative — cannot determine full URL)";

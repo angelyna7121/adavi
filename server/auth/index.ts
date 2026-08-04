@@ -4,6 +4,17 @@ import { Strategy as GoogleStrategy } from "passport-google-oauth20";
 import { storage } from "../services/storage";
 import { comparePasswords } from "./crypto";
 import { google, appConfig } from "../config";
+import { resolveGoogleCallbackURL } from "./googleCallback";
+import type { Request } from "express";
+
+export function getGoogleCallbackURL(req?: Request): string {
+  return resolveGoogleCallbackURL({
+    googleCallbackUrl: google.callbackUrl,
+    publicAppUrl: appConfig.publicUrl,
+    replitDomains: appConfig.replitDomains,
+    isProd: appConfig.isProd,
+  }, req);
+}
 
 // ── Local (email + password) ─────────────────────────────────
 passport.use(
@@ -36,13 +47,7 @@ if (google.configured) {
    *   Google Cloud Console → APIs & Services → Credentials →
    *   OAuth 2.0 Client IDs → Authorised redirect URIs
    */
-  const callbackURL = (() => {
-    if (google.callbackUrl) return google.callbackUrl;
-    if (appConfig.publicUrl) return `${appConfig.publicUrl.replace(/\/$/, "")}/api/auth/google/callback`;
-    const domain = appConfig.replitDomains.split(",")[0].trim();
-    if (domain) return `https://${domain}/api/auth/google/callback`;
-    return "/api/auth/google/callback";
-  })();
+  const callbackURL = getGoogleCallbackURL();
 
   // Log at startup so developers can immediately see and register the correct URI.
   console.info("[OAuth] Google callback URL:", callbackURL);
