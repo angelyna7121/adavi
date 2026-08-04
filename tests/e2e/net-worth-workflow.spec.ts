@@ -139,7 +139,7 @@ async function uploadSampleStatement(page: Page) {
 async function editReviewAndGenerate(page: Page) {
   const investorInputs = page.locator('[data-testid^="input-investor-"]');
   await expect(investorInputs.first()).toBeVisible();
-  await investorInputs.nth(0).fill("Angelyna");
+  await investorInputs.nth(0).fill("Test Investor");
   await investorInputs.nth(1).fill("Family Trust");
 
   const priorInputs = page.locator('[data-testid^="input-prior-"]');
@@ -154,7 +154,7 @@ async function editReviewAndGenerate(page: Page) {
   await page.getByTestId("button-add-review-row").click();
   const nameInputs = page.locator('[data-testid^="input-name-"]');
   await nameInputs.last().fill("Manual TFSA");
-  await page.locator('[data-testid^="input-investor-"]').last().fill("Angelyna");
+  await page.locator('[data-testid^="input-investor-"]').last().fill("Test Investor");
   await page.locator('[data-testid^="select-type-"]').last().selectOption("asset");
   await page.locator('[data-testid^="select-category-"]').last().selectOption("Investments");
   await page.locator('[data-testid^="input-current-"]').last().fill("45000");

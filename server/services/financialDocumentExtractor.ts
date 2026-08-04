@@ -150,6 +150,7 @@ function parseAndValidate(raw: string): ExtractionResult {
   if (Array.isArray(parsed.items)) {
     result.items = parsed.items
       .filter((item: any) => item && typeof item === "object")
+      .filter((item: any) => str(item.itemName).trim().length > 0 && typeof item.amount === "number" && Number.isFinite(item.amount))
       .map((item: any): ExtractedItem => {
         const confidenceScore = typeof item.confidenceScore === "number"
           ? clamp01(item.confidenceScore)
@@ -157,14 +158,14 @@ function parseAndValidate(raw: string): ExtractionResult {
 
         const amount = typeof item.amount === "number"
           ? Math.abs(Math.round(item.amount * 100) / 100)
-          : 0;
+          : NaN;
 
         // Let the classification engine enforce consistent asset/liability rules.
         // The AI's suggestion is passed as a hint but can be overridden.
         const aiSuggestedType: ItemType =
           item.itemType === "liability" ? "liability" : "asset";
         const { type: itemType, category: enforcedCategory, typeConflict } = classifyItem(
-          str(item.itemName) || "Unknown",
+          str(item.itemName),
           str(item.category),
           aiSuggestedType,
         );
@@ -186,7 +187,7 @@ function parseAndValidate(raw: string): ExtractionResult {
         const needsReview = !!(reviewReason || confidenceScore < 0.8 || item.needsReview === true || typeConflict);
 
         return {
-          itemName:          str(item.itemName)          || "Unknown",
+          itemName:          str(item.itemName),
           category:          enforcedCategory,
           itemType,
           amount,
@@ -197,8 +198,7 @@ function parseAndValidate(raw: string): ExtractionResult {
           reviewReason,
         };
       })
-      // Drop zero-amount items that don't even need review
-      .filter((item: ExtractedItem) => item.amount > 0 || item.needsReview);
+      .filter((item: ExtractedItem) => Number.isFinite(item.amount));
   }
 
   return result;

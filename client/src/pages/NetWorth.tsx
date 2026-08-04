@@ -387,7 +387,7 @@ export default function NetWorth() {
         previousAvailable: true,
         confidenceScore: 92,
         verified: true,
-        source: "sample-cindy-national-bank.pdf",
+        source: "synthetic-national-bank-format-a.pdf",
       },
       {
         ...blankItem("asset"),
@@ -402,7 +402,7 @@ export default function NetWorth() {
         previousAvailable: true,
         confidenceScore: 88,
         verified: true,
-        source: "sample-cindy-national-bank.pdf",
+        source: "synthetic-national-bank-format-a.pdf",
         notes: "USD balance retained as support; CAD-equivalent value used.",
       },
       {
@@ -418,7 +418,7 @@ export default function NetWorth() {
         previousAvailable: false,
         treatment: "Review required",
         confidenceScore: 84,
-        source: "sample-jay-national-bank.pdf",
+        source: "synthetic-national-bank-format-b.pdf",
         warning: "Previous-period value unavailable",
         needsReview: true,
       },
@@ -443,8 +443,8 @@ export default function NetWorth() {
   function useSampleStatements() {
     const rows = sampleItems();
     setDocuments([
-      { originalName: "sample-cindy-national-bank.pdf", status: "ready", fileSize: 284000, warnings: ["Sample statement loaded by user request."] },
-      { originalName: "sample-jay-national-bank.pdf", status: "needs-review", fileSize: 251000, warnings: ["Missing previous-period values are shown as N/A."] },
+      { originalName: "synthetic-national-bank-format-a.pdf", status: "ready", fileSize: 284000, warnings: ["Sample statement loaded by user request."] },
+      { originalName: "synthetic-national-bank-format-b.pdf", status: "needs-review", fileSize: 251000, warnings: ["Missing previous-period values are shown as N/A."] },
     ]);
     setReviewItems(rows);
     setStep("review");
@@ -495,11 +495,19 @@ export default function NetWorth() {
         fileSize: files.find(file => file.name === doc.originalName)?.size,
       })));
       const parsed = (payload.items || []).map(normalizeParsedItem);
-      setReviewItems(parsed.length ? parsed : [blankItem("asset")]);
+      setReviewItems(parsed);
+      if (parsed.length === 0) {
+        toast({
+          title: "No financial balances found",
+          description: "We could not extract financial balances from this document. Please review the file or enter the values manually.",
+          variant: "destructive",
+        });
+        return;
+      }
       setStep("review");
       toast({
-        title: parsed.length ? "Document parsed" : "Review needed",
-        description: parsed.length ? `${parsed.length} line item${parsed.length === 1 ? "" : "s"} ready for review.` : "No line items were detected. Add rows manually.",
+        title: "Document parsed",
+        description: `${parsed.length} line item${parsed.length === 1 ? "" : "s"} ready for review.`,
       });
     } catch (err: any) {
       toast({ title: "Could not parse upload", description: err.message, variant: "destructive" });
@@ -778,7 +786,7 @@ export default function NetWorth() {
                 <p className="text-white font-semibold">No rows yet</p>
               </div>
             ) : (
-              <div className="overflow-x-auto">
+              <div className="w-full max-w-full overflow-x-scroll overscroll-x-contain pb-3" tabIndex={0} aria-label="Financial rows; scroll horizontally to review every column">
                 <div className="min-w-[1640px] grid grid-cols-[70px_130px_155px_190px_190px_135px_145px_135px_150px_150px_105px_190px_44px] gap-2 px-3 py-3 text-xs uppercase tracking-wider font-bold" style={{ color: DIM, background: "rgba(255,255,255,0.03)" }}>
                   <span>Include</span><span>Owner</span><span>Category</span><span>Institution / Account</span><span>Description</span><span className="text-right">Current value</span><span className="text-right">Previous value</span><span>Asset / Liability</span><span>Source filename</span><span>Treatment</span><span>Confidence</span><span>Warning / Status</span><span />
                 </div>

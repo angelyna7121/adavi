@@ -1,0 +1,6 @@
+SUMMARY OF ACCOUNTS
+Account                         Market Value
+CAD Margin                      $123,456.78
+USD Margin                      $24,680.00
+CAD RRSP                        $87,650.50
+CAD Spousal RRSP                $45,210.00

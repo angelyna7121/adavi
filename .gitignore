@@ -4,3 +4,16 @@ dist
 server/public
 vite.config.ts.*
 *.tar.gz
+
+# Never commit private source statements or generated OCR/test artifacts.
+uploads/
+private-statements/
+statements-private/
+*.statement.pdf
+*.ocr.txt
+*.ocr.png
+playwright-report/
+test-results/
+.env
+.env.*
+!.env.example

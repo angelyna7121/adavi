@@ -1,0 +1,4 @@
+INVESTMENT ACCOUNTS
+Account                  Previous period     Current period
+CAD TFSA                         -              31,250.00
+CAD RRIF                         -              76,400.00
