@@ -246,6 +246,8 @@ export function registerDocumentRoutes(app: Express) {
           warnings: file.warnings,
           error: file.error,
           rowCount: file.rowCount,
+          totalRows: file.rowCount,
+          skippedRows: 0,
           saved: paid,
           fileSize: file.fileSize,
         })));

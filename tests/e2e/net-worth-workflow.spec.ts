@@ -66,11 +66,16 @@ async function getSavedNetWorthRows(email: string) {
 
 async function uploadSampleStatement(page: Page) {
   await page.goto("/net-worth");
+  await expect(page.getByText("Drop statements here or browse")).toBeVisible();
+  const fileInput = page.getByTestId("input-net-worth-upload");
+  await expect(fileInput).toBeAttached();
+  await expect(fileInput).toBeEnabled();
+
   const parseResponsePromise = page.waitForResponse((response) =>
     response.url().includes("/api/net-worth/parse") &&
     response.request().method() === "POST",
   );
-  await page.getByTestId("input-net-worth-upload").setInputFiles({
+  await fileInput.setInputFiles({
     name: "net-worth-sample.csv",
     mimeType: "text/csv",
     buffer: Buffer.from([
@@ -85,6 +90,8 @@ async function uploadSampleStatement(page: Page) {
   console.log("[e2e] /api/net-worth/parse response", JSON.stringify({
     documents: parsePayload.documents,
     items: parsePayload.items,
+    rows: parsePayload.rows,
+    files: parsePayload.files,
   }));
 
   expect(parsePayload.documents).toEqual(expect.arrayContaining([
@@ -95,45 +102,60 @@ async function uploadSampleStatement(page: Page) {
       skippedRows: 0,
     }),
   ]));
+  expect(parsePayload.rows).toEqual(expect.arrayContaining([
+    expect.objectContaining({
+      description: "RBC Chequing",
+      category: "Bank Accounts",
+      kind: "asset",
+      currentValue: 12500,
+      previousValue: null,
+    }),
+    expect.objectContaining({
+      description: "TD Mortgage",
+      category: "Mortgages",
+      kind: "liability",
+      currentValue: 320000,
+      previousValue: null,
+    }),
+  ]));
   expect(parsePayload.items).toEqual(expect.arrayContaining([
     expect.objectContaining({
       name: "RBC Chequing",
       category: "Bank Accounts",
       type: "asset",
       amount: 12500,
-      institutionName: "RBC",
     }),
     expect.objectContaining({
       name: "TD Mortgage",
       category: "Mortgages",
       type: "liability",
       amount: 320000,
-      institutionName: "TD",
     }),
   ]));
 
-  await expect(page.getByText("Review & Reconcile Extracted Line Items")).toBeVisible();
+  await expect(page.getByText("Confirm what belongs in your net worth")).toBeVisible();
   await expect(page.getByTestId("reconciliation-summary")).toBeVisible();
   await expect(page.locator('[data-testid^="input-name-"]').nth(0)).toHaveValue("RBC Chequing");
   await expect(page.locator('[data-testid^="input-name-"]').nth(1)).toHaveValue("TD Mortgage");
-  await expect(page.locator('[data-testid^="input-institution-"]').nth(0)).toHaveValue("RBC");
-  await expect(page.locator('[data-testid^="input-institution-"]').nth(1)).toHaveValue("TD");
   await expect(page.locator('[data-testid^="select-category-"]').nth(0)).toHaveValue("Bank Accounts");
   await expect(page.locator('[data-testid^="select-category-"]').nth(1)).toHaveValue("Mortgages");
 
   const priorInputs = page.locator('[data-testid^="input-prior-"]');
   await expect(priorInputs.nth(0)).toHaveAttribute("placeholder", "N/A");
   await expect(priorInputs.nth(1)).toHaveAttribute("placeholder", "N/A");
-  await expect(page.locator('[data-testid^="select-treatment-"]').nth(0)).toHaveValue("Review required");
-  await expect(page.locator('[data-testid^="select-treatment-"]').nth(1)).toHaveValue("Review required");
+  await expect(page.locator('[data-testid^="select-treatment-"]').nth(0)).toHaveValue("included");
+  await expect(page.locator('[data-testid^="select-treatment-"]').nth(1)).toHaveValue("included");
 
   await page.getByTestId("button-column-rename").click();
   await expect(page.getByTestId("column-tool-panel")).toBeVisible();
-  await expect(page.getByTestId("select-column-tool-column")).toContainText("Current Period Value");
+  await expect(page.getByTestId("select-column-tool-column")).toContainText("Current value");
+  await page.getByTestId("button-column-tool-close").click();
   await page.getByTestId("button-column-map").click();
   await expect(page.getByTestId("select-semantic-field")).toContainText("Prior Period Value");
+  await page.getByTestId("button-column-tool-close").click();
   await page.getByTestId("button-column-merge").click();
   await expect(page.getByTestId("select-column-merge")).toContainText("Description");
+  await page.getByTestId("button-column-tool-close").click();
 }
 
 async function editReviewAndGenerate(page: Page) {
@@ -147,10 +169,9 @@ async function editReviewAndGenerate(page: Page) {
   await priorInputs.nth(1).fill("330000");
 
   const treatmentSelects = page.locator('[data-testid^="select-treatment-"]');
-  await treatmentSelects.nth(0).selectOption("Included");
-  await treatmentSelects.nth(1).selectOption("Included");
+  await treatmentSelects.nth(0).selectOption("included");
+  await treatmentSelects.nth(1).selectOption("included");
 
-  await page.locator('[data-testid^="button-verify-"]').nth(0).click();
   await page.getByTestId("button-add-review-row").click();
   const nameInputs = page.locator('[data-testid^="input-name-"]');
   await nameInputs.last().fill("Manual TFSA");
@@ -163,8 +184,8 @@ async function editReviewAndGenerate(page: Page) {
   await page.getByTestId("button-generate-statement").click();
   const report = page.getByTestId("net-worth-report");
   await expect(report).toBeVisible();
-  await expect(report.getByRole("heading", { name: /Consolidated Statement of Net Worth/ })).toBeVisible();
-  await expect(page.getByText("Net Worth Variance Analysis")).toBeVisible();
+  await expect(report.getByRole("heading", { name: /Consolidated Net Worth Report/ })).toBeVisible();
+  await expect(page.getByText("Net worth by investor")).toBeVisible();
   await expect(page.getByText("Manual TFSA")).toBeVisible();
 }
 

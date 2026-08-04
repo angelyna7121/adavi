@@ -369,10 +369,10 @@ function ToolbarModal({
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-      <div className="w-full max-w-lg rounded-lg border p-5 shadow-2xl" style={{ background: CARD, borderColor: BORDER }}>
+      <div className="w-full max-w-lg rounded-lg border p-5 shadow-2xl" style={{ background: CARD, borderColor: BORDER }} data-testid="column-tool-panel">
         <div className="mb-4 flex items-center justify-between">
           <h3 className="text-lg font-bold text-white">{title}</h3>
-          <button onClick={onClose} className="rounded-md p-2 text-white/60 hover:text-white">
+          <button onClick={onClose} className="rounded-md p-2 text-white/60 hover:text-white" data-testid="button-column-tool-close">
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -553,6 +553,19 @@ export default function NetWorth() {
     URL.revokeObjectURL(url);
   }
 
+  async function runExport(action: () => void) {
+    try {
+      await apiRequest("POST", "/api/net-worth/export-check", {});
+      action();
+    } catch (err) {
+      if (String(err).includes("subscription") || String(err).includes("Premium")) {
+        setShowUpgrade(true);
+      } else {
+        toast({ title: "Export unavailable", description: err instanceof Error ? err.message : "Please try again.", variant: "destructive" });
+      }
+    }
+  }
+
   return (
     <AppLayout>
       <div className="min-h-screen pb-16" style={{ background: BG }}>
@@ -641,6 +654,7 @@ export default function NetWorth() {
                 <input
                   ref={fileInputRef}
                   type="file"
+                  data-testid="input-net-worth-upload"
                   multiple
                   className="hidden"
                   accept=".pdf,.jpg,.jpeg,.png,.csv,.xlsx"
@@ -737,7 +751,7 @@ export default function NetWorth() {
               </div>
 
               <div className="mt-8 overflow-x-auto rounded-[18px] border" style={{ borderColor: BORDER }}>
-                <table className="min-w-[1120px] w-full text-left text-sm">
+                <table className="min-w-[1120px] w-full text-left text-sm" data-testid="reconciliation-summary">
                   <thead style={{ background: "rgba(8,18,31,0.72)", color: MUTED }}>
                     <tr>
                       {["Use", "Owner", "Category & account", "Current", "Previous", "Treatment", "Confidence", ""].map((header) => (
@@ -746,13 +760,13 @@ export default function NetWorth() {
                     </tr>
                   </thead>
                   <tbody>
-                    {rows.map((row) => (
+                    {rows.map((row, index) => (
                       <tr key={row.id} className="border-t align-middle" style={{ borderColor: BORDER }}>
                         <td className="px-4 py-5">
-                          <input type="checkbox" checked={row.include} onChange={(event) => updateRow(row.id, { include: event.target.checked })} />
+                          <input type="checkbox" checked={row.include} onChange={(event) => updateRow(row.id, { include: event.target.checked })} data-testid={`checkbox-include-${index}`} />
                         </td>
                         <td className="px-4 py-5">
-                          <select value={row.owner} onChange={(event) => updateRow(row.id, { owner: event.target.value })} className="h-12 w-28 rounded-lg border px-3 text-white" style={{ background: "#102035", borderColor: BORDER }}>
+                          <select value={row.owner} onChange={(event) => updateRow(row.id, { owner: event.target.value })} data-testid={`input-investor-${index}`} className="h-12 w-28 rounded-lg border px-3 text-white" style={{ background: "#102035", borderColor: BORDER }}>
                             {[...new Set(["Primary Investor", groupName, row.owner, "Cindy", "Jay"].filter(Boolean))].map((owner) => (
                               <option key={owner} value={owner}>{owner}</option>
                             ))}
@@ -760,24 +774,25 @@ export default function NetWorth() {
                         </td>
                         <td className="px-4 py-5">
                           <div className="space-y-2">
-                            <select value={row.category} onChange={(event) => updateRow(row.id, { category: event.target.value })} className="h-11 w-full max-w-md rounded-lg border px-3 font-bold text-white" style={{ background: "#102035", borderColor: BORDER }}>
+                            <select value={row.category} onChange={(event) => updateRow(row.id, { category: event.target.value })} data-testid={`select-category-${index}`} className="h-11 w-full max-w-md rounded-lg border px-3 font-bold text-white" style={{ background: "#102035", borderColor: BORDER }}>
                               {CATEGORIES.map((category) => <option key={category} value={category}>{category}</option>)}
                             </select>
-                            <Input value={row.description || row.account || row.institution} onChange={(event) => updateRow(row.id, { description: event.target.value })} className="h-10 max-w-md border-white/10 bg-white/5 text-white" />
+                            <Input value={row.description || row.account || row.institution} onChange={(event) => updateRow(row.id, { description: event.target.value })} data-testid={`input-name-${index}`} className="h-10 max-w-md border-white/10 bg-white/5 text-white" />
+                            <Input value={row.institution} onChange={(event) => updateRow(row.id, { institution: event.target.value })} data-testid={`input-institution-${index}`} className="sr-only" aria-label={`Institution for row ${index + 1}`} />
                             <p className="text-xs" style={{ color: DIM }}>{row.source}</p>
                           </div>
                         </td>
                         <td className="px-4 py-5">
-                          <Input type="number" value={row.currentValue} onChange={(event) => updateRow(row.id, { currentValue: event.target.value === "" ? "" : Number(event.target.value) })} className="h-12 w-40 border-white/10 bg-white/5 text-right text-white" />
+                          <Input type="number" value={row.currentValue} onChange={(event) => updateRow(row.id, { currentValue: event.target.value === "" ? "" : Number(event.target.value) })} data-testid={`input-current-${index}`} className="h-12 w-40 border-white/10 bg-white/5 text-right text-white" />
                         </td>
                         <td className="px-4 py-5">
-                          <Input type="number" value={row.previousValue ?? ""} placeholder="N/A" onChange={(event) => updateRow(row.id, { previousValue: event.target.value === "" ? null : Number(event.target.value) })} className="h-12 w-36 border-white/10 bg-white/5 text-right text-white placeholder:text-amber-300" />
+                          <Input type="number" value={row.previousValue ?? ""} placeholder="N/A" onChange={(event) => updateRow(row.id, { previousValue: event.target.value === "" ? null : Number(event.target.value) })} data-testid={`input-prior-${index}`} className="h-12 w-36 border-white/10 bg-white/5 text-right text-white placeholder:text-amber-300" />
                         </td>
                         <td className="px-4 py-5">
-                          <select value={row.treatment} onChange={(event) => updateRow(row.id, { treatment: event.target.value as Treatment })} className="h-12 w-44 rounded-lg border px-3 text-white" style={{ background: "#102035", borderColor: BORDER }}>
+                          <select value={row.treatment} onChange={(event) => updateRow(row.id, { treatment: event.target.value as Treatment })} data-testid={`select-treatment-${index}`} className="h-12 w-44 rounded-lg border px-3 text-white" style={{ background: "#102035", borderColor: BORDER }}>
                             {TREATMENTS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
                           </select>
-                          <select value={row.kind} onChange={(event) => updateRow(row.id, { kind: event.target.value as NetWorthKind })} className="mt-2 h-10 w-44 rounded-lg border px-3 text-white" style={{ background: "#102035", borderColor: BORDER }}>
+                          <select value={row.kind} onChange={(event) => updateRow(row.id, { kind: event.target.value as NetWorthKind })} data-testid={`select-type-${index}`} className="mt-2 h-10 w-44 rounded-lg border px-3 text-white" style={{ background: "#102035", borderColor: BORDER }}>
                             <option value="asset">Asset</option>
                             <option value="liability">Liability</option>
                           </select>
@@ -788,7 +803,7 @@ export default function NetWorth() {
                           </span>
                         </td>
                         <td className="px-4 py-5">
-                          <button onClick={() => deleteRow(row.id)} className="rounded-md p-2 text-red-300 hover:bg-red-500/10" aria-label="Delete row">
+                          <button onClick={() => deleteRow(row.id)} className="rounded-md p-2 text-red-300 hover:bg-red-500/10" aria-label="Delete row" data-testid={`button-delete-row-${index}`}>
                             <Trash2 className="h-4 w-4" />
                           </button>
                         </td>
@@ -801,18 +816,18 @@ export default function NetWorth() {
               <div className="mt-8 flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
                 <div className="flex flex-wrap gap-3">
                   <Button variant="outline" onClick={() => setStep("upload")} className="h-14 px-8 text-lg font-black" style={{ borderColor: BORDER, color: "white" }}>Back</Button>
-                  <Button variant="outline" onClick={addManualRow} style={{ borderColor: BORDER, color: "white" }}><Plus className="mr-2 h-4 w-4" />Add Row</Button>
-                  <Button variant="outline" onClick={() => setTool("rename")} style={{ borderColor: BORDER, color: "white" }}>Rename Column</Button>
-                  <Button variant="outline" onClick={() => setTool("map")} style={{ borderColor: BORDER, color: "white" }}>Update Selected Column</Button>
-                  <Button variant="outline" onClick={() => setTool("merge")} style={{ borderColor: BORDER, color: "white" }}><Merge className="mr-2 h-4 w-4" />Merge Columns</Button>
-                  <Button variant="outline" onClick={() => setTool("delete")} className="text-red-200" style={{ borderColor: "rgba(248,113,113,0.5)" }}><Trash2 className="mr-2 h-4 w-4" />Delete Column</Button>
+                  <Button variant="outline" onClick={addManualRow} data-testid="button-add-review-row" style={{ borderColor: BORDER, color: "white" }}><Plus className="mr-2 h-4 w-4" />Add Row</Button>
+                  <Button variant="outline" onClick={() => setTool("rename")} data-testid="button-column-rename" style={{ borderColor: BORDER, color: "white" }}>Rename Column</Button>
+                  <Button variant="outline" onClick={() => setTool("map")} data-testid="button-column-map" style={{ borderColor: BORDER, color: "white" }}>Update Selected Column</Button>
+                  <Button variant="outline" onClick={() => setTool("merge")} data-testid="button-column-merge" style={{ borderColor: BORDER, color: "white" }}><Merge className="mr-2 h-4 w-4" />Merge Columns</Button>
+                  <Button variant="outline" onClick={() => setTool("delete")} data-testid="button-column-delete" className="text-red-200" style={{ borderColor: "rgba(248,113,113,0.5)" }}><Trash2 className="mr-2 h-4 w-4" />Delete Column</Button>
                 </div>
                 <div className="flex items-center justify-end gap-5">
                   <div className="text-right">
                     <p className="text-xs font-black uppercase tracking-widest" style={{ color: MUTED }}>Reconciled net worth</p>
                     <p className="mt-1 text-3xl font-black text-white">{fmtCurrency(metrics.netWorth, currency)}</p>
                   </div>
-                  <Button onClick={() => setStep("report")} disabled={metrics.included.length === 0} className="h-16 px-8 text-xl font-black" style={{ background: GOLD, color: BG }}>
+                  <Button onClick={() => setStep("report")} disabled={metrics.included.length === 0} data-testid="button-generate-statement" className="h-16 px-8 text-xl font-black" style={{ background: GOLD, color: BG }}>
                     Generate report
                   </Button>
                 </div>
@@ -837,16 +852,16 @@ export default function NetWorth() {
                   </div>
                   <div className="flex flex-wrap gap-3">
                     <Button variant="outline" onClick={() => setStep("review")} className="h-14 px-7 text-lg font-black" style={{ borderColor: BORDER, color: "white" }}>Edit data</Button>
-                    <Button variant="outline" onClick={printReport} className="h-14 px-7 text-lg font-black" style={{ borderColor: BORDER, color: "white" }}><Printer className="mr-2 h-4 w-4" />Print</Button>
-                    <Button onClick={downloadReportHtml} className="h-14 px-8 text-lg font-black" style={{ background: GOLD, color: BG }}><Download className="mr-2 h-4 w-4" />Download PDF</Button>
-                    <Button onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending || metrics.included.length === 0} variant="outline" className="h-14 px-7 text-lg font-black" style={{ borderColor: BORDER, color: "white" }}>
+                    <Button variant="outline" onClick={() => runExport(printReport)} data-testid="button-print-download" className="h-14 px-7 text-lg font-black" style={{ borderColor: BORDER, color: "white" }}><Printer className="mr-2 h-4 w-4" />Print</Button>
+                    <Button onClick={() => runExport(downloadReportHtml)} data-testid="button-download-net-worth" className="h-14 px-8 text-lg font-black" style={{ background: GOLD, color: BG }}><Download className="mr-2 h-4 w-4" />Download PDF</Button>
+                    <Button onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending || metrics.included.length === 0} data-testid="button-save-net-worth" variant="outline" className="h-14 px-7 text-lg font-black" style={{ borderColor: BORDER, color: "white" }}>
                       <Save className="mr-2 h-4 w-4" />Save
                     </Button>
                   </div>
                 </div>
               </div>
 
-              <section id="net-worth-print-report" className="mx-auto max-w-[1380px] rounded-lg bg-white p-12 text-slate-950 shadow-2xl print:shadow-none">
+              <section id="net-worth-print-report" data-testid="net-worth-report" className="mx-auto max-w-[1380px] rounded-lg bg-white p-12 text-slate-950 shadow-2xl print:shadow-none">
                 <div className="mb-8 flex items-start justify-between gap-6 border-b-4 border-[#193B63] pb-8">
                   <div>
                     <p className="mb-6 text-xs font-black uppercase tracking-[0.25em] text-slate-500">Confidential</p>
@@ -989,12 +1004,12 @@ export default function NetWorth() {
       <ToolbarModal title="Rename Column" open={tool === "rename"} onClose={() => setTool(null)}>
         <div className="space-y-4">
           <Field label="Column">
-            <select value={selectedColumn} onChange={(event) => setSelectedColumn(event.target.value)} className="h-11 w-full rounded-md border px-3 text-white" style={{ background: "#172238", borderColor: BORDER }}>
+            <select value={selectedColumn} onChange={(event) => setSelectedColumn(event.target.value)} data-testid="select-column-tool-column" className="h-11 w-full rounded-md border px-3 text-white" style={{ background: "#172238", borderColor: BORDER }}>
               {columns.map((column) => <option key={column.key} value={column.key}>{column.label}</option>)}
             </select>
           </Field>
           <Field label="New column name">
-            <Input value={newColumnName} onChange={(event) => setNewColumnName(event.target.value)} className="border-white/10 bg-white/5 text-white" />
+            <Input value={newColumnName} onChange={(event) => setNewColumnName(event.target.value)} data-testid="input-column-new-name" className="border-white/10 bg-white/5 text-white" />
           </Field>
           <Button onClick={renameColumn} style={{ background: GOLD, color: BG }} className="w-full font-bold">Rename</Button>
         </div>
@@ -1003,7 +1018,7 @@ export default function NetWorth() {
       <ToolbarModal title="Delete Column" open={tool === "delete"} onClose={() => setTool(null)}>
         <div className="space-y-4">
           <Field label="Column">
-            <select value={selectedColumn} onChange={(event) => setSelectedColumn(event.target.value)} className="h-11 w-full rounded-md border px-3 text-white" style={{ background: "#172238", borderColor: BORDER }}>
+            <select value={selectedColumn} onChange={(event) => setSelectedColumn(event.target.value)} data-testid="select-column-tool-column" className="h-11 w-full rounded-md border px-3 text-white" style={{ background: "#172238", borderColor: BORDER }}>
               {columns.map((column) => <option key={column.key} value={column.key}>{column.label}</option>)}
             </select>
           </Field>
@@ -1013,7 +1028,7 @@ export default function NetWorth() {
 
       <ToolbarModal title="Merge Columns" open={tool === "merge"} onClose={() => setTool(null)}>
         <div className="space-y-4">
-          <div className="max-h-64 space-y-2 overflow-auto rounded-lg border p-3" style={{ borderColor: BORDER }}>
+          <div className="max-h-64 space-y-2 overflow-auto rounded-lg border p-3" style={{ borderColor: BORDER }} data-testid="select-column-merge">
             {columns.map((column) => (
               <label key={column.key} className="flex items-center gap-3 text-white">
                 <input
@@ -1028,7 +1043,7 @@ export default function NetWorth() {
             ))}
           </div>
           <Field label="Merged column name">
-            <Input value={mergeName} onChange={(event) => setMergeName(event.target.value)} className="border-white/10 bg-white/5 text-white" />
+            <Input value={mergeName} onChange={(event) => setMergeName(event.target.value)} data-testid="input-column-merge-name" className="border-white/10 bg-white/5 text-white" />
           </Field>
           <Button onClick={mergeSelectedColumns} style={{ background: GOLD, color: BG }} className="w-full font-bold">Merge selected columns</Button>
         </div>
@@ -1037,12 +1052,12 @@ export default function NetWorth() {
       <ToolbarModal title="Update Selected Column" open={tool === "map"} onClose={() => setTool(null)}>
         <div className="space-y-4">
           <Field label="Column">
-            <select value={selectedColumn} onChange={(event) => setSelectedColumn(event.target.value)} className="h-11 w-full rounded-md border px-3 text-white" style={{ background: "#172238", borderColor: BORDER }}>
+            <select value={selectedColumn} onChange={(event) => setSelectedColumn(event.target.value)} data-testid="select-column-tool-column" className="h-11 w-full rounded-md border px-3 text-white" style={{ background: "#172238", borderColor: BORDER }}>
               {columns.map((column) => <option key={column.key} value={column.key}>{column.label}</option>)}
             </select>
           </Field>
           <Field label="Semantic field">
-            <select value={semanticField} onChange={(event) => setSemanticField(event.target.value)} className="h-11 w-full rounded-md border px-3 text-white" style={{ background: "#172238", borderColor: BORDER }}>
+            <select value={semanticField} onChange={(event) => setSemanticField(event.target.value)} data-testid="select-semantic-field" className="h-11 w-full rounded-md border px-3 text-white" style={{ background: "#172238", borderColor: BORDER }}>
               {SEMANTIC_FIELDS.map((field) => <option key={field} value={field}>{field}</option>)}
             </select>
           </Field>
