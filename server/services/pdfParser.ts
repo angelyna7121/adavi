@@ -324,7 +324,133 @@ function parseStatementRow(line: string, context: SectionContext, sectionLabel: 
 }
 
 const ACCOUNT_LABEL_RE =
-  /\b(?:CAD|USD|US)\s+(?:margin|cash|rrif|rrsp|spousal rrsp|tfsa|resp|fhsa|lira|rif|investment|portfolio|brokerage)\b/i;
+  /\b(?:(?:CAD|USD|US|U\.S\.)\s+(?:margin|cash|rrif|rrsp|spousal\s+rrsp|tfsa|resp|fhsa|lira|rif|investment|portfolio|brokerage)|(?:margin|cash|rrif|rrsp|spousal\s+rrsp|tfsa|resp|fhsa|lira|rif|investment|portfolio|brokerage)\s+(?:CAD|USD|US|U\.S\.))\b/i;
+
+const NATIONAL_BANK_ACCOUNT_LABEL_RE =
+  /\b(?:(?:CAD|USD|US|U\.S\.)\s+(?:margin|cash|rrif|rrsp|spousal\s+rrsp|tfsa|resp|fhsa|lira|rif)(?:\s*\(\s*CAD\s+equivalent\s*\))?|(?:margin|cash|rrif|rrsp|spousal\s+rrsp|tfsa|resp|fhsa|lira|rif)\s+(?:account\s+)?(?:CAD|USD|US|U\.S\.))\b(?:\s+account)?/gi;
+
+function normalizeNationalBankText(rawText: string): string {
+  return rawText
+    .replace(/\u00a0/g, " ")
+    .replace(/\bU\s*[.\-]?\s*S\s*[.\-]?\b/gi, "USD")
+    .replace(/\bU\s*S\s*D\b/gi, "USD")
+    .replace(/\bC\s*A\s*D\b/gi, "CAD")
+    .replace(/([A-Za-z)])(?=\$?\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?\b)/g, "$1 ")
+    .replace(/([A-Za-z)])(?=\$?\d{4,}\.\d{1,2}\b)/g, "$1 ")
+    .replace(/(\d)(?=(?:CAD|USD)\b)/gi, "$1 ")
+    .replace(/[ \t]+/g, " ")
+    .trim();
+}
+
+function cleanAccountLabel(label: string): string {
+  const cleaned = cleanLine(label)
+    .replace(/\bU\.S\.\b/gi, "USD")
+    .replace(/\bUS\s+/gi, "USD ")
+    .replace(/\s+account\b/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  return cleaned
+    .replace(/\bcad\b/gi, "CAD")
+    .replace(/\busd\b/gi, "USD")
+    .replace(/\brrif\b/gi, "RRIF")
+    .replace(/\brrsp\b/gi, "RRSP")
+    .replace(/\btfsa\b/gi, "TFSA")
+    .replace(/\bresp\b/gi, "RESP")
+    .replace(/\bfhsa\b/gi, "FHSA")
+    .replace(/\blira\b/gi, "LIRA")
+    .replace(/\brif\b/gi, "RIF")
+    .replace(/\bmargin\b/gi, "Margin")
+    .replace(/\bcash\b/gi, "Cash")
+    .replace(/\(\s*CAD\s+equivalent\s*\)/gi, "(CAD equivalent)");
+}
+
+function extractBalanceAmounts(text: string): number[] {
+  const amounts: number[] = [];
+  for (const match of text.matchAll(/(?:\(\s*\$?\s*[\d,]+(?:\.\d{1,2})?\s*\)|\$?\s*[\d,]+(?:\.\d{1,2})?|-)/g)) {
+    const raw = match[0].trim();
+    if (raw === "-") continue;
+    if (!/[,$()]|\.\d{1,2}\b/.test(raw)) continue;
+    const amount = amountFromToken(raw);
+    if (amount !== null && Math.abs(amount) >= MIN_AMOUNT) amounts.push(amount);
+  }
+  return amounts;
+}
+
+function parsedItemFromNationalBankAccount(label: string, amount: number, segment: string, context: SectionContext, sectionLabel: SectionLabel): ParsedItem {
+  const name = cleanAccountLabel(label);
+  const type: "asset" | "liability" = context === "liability" ? "liability" : "asset";
+  return {
+    tempId: tempId(),
+    name,
+    category: accountCategory(name, sectionLabel),
+    type,
+    amount,
+    priorValue: undefined,
+    changeAmount: undefined,
+    notes: "",
+    needsReview: false,
+    reviewReason: "Extracted from National Bank account summary.",
+    confidenceScore: accountConfidence(name),
+    sourceTextSnippet: `${name} ${segment}`.slice(0, 180),
+  };
+}
+
+function parseNationalBankAccountSummary(rawText: string, context: SectionContext, sectionLabel: SectionLabel): ParsedItem[] {
+  const text = normalizeNationalBankText(rawText);
+  const labelMatches = Array.from(text.matchAll(NATIONAL_BANK_ACCOUNT_LABEL_RE))
+    .map((match) => ({
+      raw: match[0],
+      index: match.index ?? -1,
+    }))
+    .filter((match) => match.index >= 0);
+
+  if (labelMatches.length === 0) return [];
+
+  const items: ParsedItem[] = [];
+  const seen = new Set<string>();
+
+  for (let index = 0; index < labelMatches.length; index += 1) {
+    const match = labelMatches[index];
+    let rawLabel = match.raw;
+    const nextMatch = labelMatches[index + 1];
+    let segmentStart = match.index + rawLabel.length;
+    const trailingCadEquivalent = text.slice(segmentStart).match(/^\s*\(\s*CAD\s+equivalent\s*\)/i);
+    if (trailingCadEquivalent) {
+      rawLabel = `${rawLabel}${trailingCadEquivalent[0]}`;
+      segmentStart += trailingCadEquivalent[0].length;
+    }
+    const label = cleanAccountLabel(rawLabel);
+    const segmentEnd = nextMatch?.index ?? Math.min(text.length, segmentStart + 260);
+    const segment = text.slice(segmentStart, segmentEnd);
+    const values = extractBalanceAmounts(segment);
+    if (values.length === 0) continue;
+
+    const amount = values[values.length - 1];
+    const key = `${label.toLowerCase()}::${amount}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    items.push(parsedItemFromNationalBankAccount(label, amount, segment, context, sectionLabel));
+  }
+
+  return items;
+}
+
+function countAccountLabels(text: string): number {
+  return Array.from(normalizeNationalBankText(text).matchAll(NATIONAL_BANK_ACCOUNT_LABEL_RE)).length;
+}
+
+function mergeParsedItems(primary: ParsedItem[], secondary: ParsedItem[]): ParsedItem[] {
+  const merged: ParsedItem[] = [];
+  const seen = new Set<string>();
+  for (const item of [...primary, ...secondary]) {
+    const key = `${item.name.trim().toLowerCase()}::${Number(item.amount).toFixed(2)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(item);
+  }
+  return merged;
+}
 
 function hasMoney(line: string): boolean {
   return extractMoneyTokens(line).length > 0;
@@ -356,7 +482,7 @@ function accountCategory(label: string, fallback: SectionLabel): string {
 }
 
 function accountConfidence(label: string): number {
-  if (/\busd\s+margin\b/i.test(label)) return 0.97;
+  if (/\b(?:usd|u\.s\.)\s+margin\b/i.test(label)) return 0.97;
   if (ACCOUNT_LABEL_RE.test(label)) return 0.99;
   return 0.8;
 }
@@ -401,6 +527,7 @@ export interface TextParseResult {
  */
 export function parseFinancialText(rawText: string): TextParseResult {
   const items: ParsedItem[] = [];
+  const nationalBankItems = parseNationalBankAccountSummary(rawText, "asset", "Investments");
   let totalRows = 0;
   let skippedRows = 0;
   const warnings: string[] = [];
@@ -444,7 +571,8 @@ export function parseFinancialText(rawText: string): TextParseResult {
     const statementRow = parseStatementRow(line, context, sectionLabel);
     if (statementRow) {
       pendingAccountLabel = null;
-      items.push(statementRow);
+      const lineHasMultipleAccountLabels = countAccountLabels(line) > 1;
+      if (!lineHasMultipleAccountLabels) items.push(statementRow);
       continue;
     }
 
@@ -500,19 +628,21 @@ export function parseFinancialText(rawText: string): TextParseResult {
     });
   }
 
-  if (items.length === 0) {
+  const mergedItems = mergeParsedItems(nationalBankItems, items);
+
+  if (mergedItems.length === 0) {
     warnings.push(
       "No financial line items were detected. " +
       "The format may not be supported — you can add items manually below."
     );
   } else {
     warnings.push(
-      `${items.length} item${items.length === 1 ? "" : "s"} extracted. ` +
+      `${mergedItems.length} item${mergedItems.length === 1 ? "" : "s"} extracted. ` +
       "Please review each amount and type carefully before importing."
     );
   }
 
-  return { items, totalRows, skippedRows, warnings };
+  return { items: mergedItems, totalRows, skippedRows, warnings };
 }
 
 // ── Raw text extraction (for AI pipeline) ─────────────────────────────────────

@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { parseFinancialText } from "../server/services/pdfParser.js";
 
-for (const fixture of ["national-bank-summary-format-a.txt", "national-bank-summary-format-b.txt"]) {
+for (const fixture of ["national-bank-summary-format-a.txt", "national-bank-summary-format-b.txt", "national-bank-summary-collapsed-ocr.txt"]) {
   test(`parses anonymized National Bank ${fixture}`, async () => {
     const text = await readFile(new URL(`./fixtures/${fixture}`, import.meta.url), "utf8");
     const result = parseFinancialText(text);
@@ -17,6 +17,25 @@ for (const fixture of ["national-bank-summary-format-a.txt", "national-bank-summ
 
 test("parses split-line National Bank account balances from OCR text", async () => {
   const text = await readFile(new URL("./fixtures/national-bank-summary-split-lines.txt", import.meta.url), "utf8");
+  const result = parseFinancialText(text);
+
+  assert.deepEqual(
+    result.items.map((item) => ({
+      name: item.name,
+      category: item.category,
+      amount: item.amount,
+      priorValue: item.priorValue,
+    })),
+    [
+      { name: "CAD Margin", category: "Non-registered investments", amount: 422640.73, priorValue: undefined },
+      { name: "USD Margin (CAD equivalent)", category: "Non-registered investments", amount: 6188.8, priorValue: undefined },
+      { name: "CAD RRIF", category: "Registered investments", amount: 1409586.93, priorValue: undefined },
+    ],
+  );
+});
+
+test("parses collapsed National Bank OCR account summary without blank fallback rows", async () => {
+  const text = await readFile(new URL("./fixtures/national-bank-summary-collapsed-ocr.txt", import.meta.url), "utf8");
   const result = parseFinancialText(text);
 
   assert.deepEqual(
