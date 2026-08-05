@@ -233,11 +233,16 @@ app.use((req, res, next) => {
   next();
 });
 
-export const ready = (async () => {
-  const { runMigrations } = await import("./db/migrate");
-  await runMigrations();
-  await checkDatabaseConnection();
+async function initializeDatabase() {
+  if (!process.env.VERCEL) {
+    const { runMigrations } = await import("./db/migrate");
+    await runMigrations();
+  }
 
+  await checkDatabaseConnection();
+}
+
+export const ready = (async () => {
   await registerRoutes(httpServer, app);
 
   // Frontend must be registered BEFORE notFoundHandler so non-API routes
@@ -252,6 +257,14 @@ export const ready = (async () => {
 
   app.use(notFoundHandler);
   app.use(errorHandler);
+
+  if (process.env.VERCEL) {
+    initializeDatabase().catch((err) => {
+      console.error("[startup] Database initialization failed in Vercel runtime:", err);
+    });
+  } else {
+    await initializeDatabase();
+  }
 })();
 
 if (!process.env.VERCEL) {
