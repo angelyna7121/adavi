@@ -15,6 +15,25 @@ for (const fixture of ["national-bank-summary-format-a.txt", "national-bank-summ
   });
 }
 
+test("parses split-line National Bank account balances from OCR text", async () => {
+  const text = await readFile(new URL("./fixtures/national-bank-summary-split-lines.txt", import.meta.url), "utf8");
+  const result = parseFinancialText(text);
+
+  assert.deepEqual(
+    result.items.map((item) => ({
+      name: item.name,
+      category: item.category,
+      amount: item.amount,
+      priorValue: item.priorValue,
+    })),
+    [
+      { name: "CAD Margin", category: "Non-registered investments", amount: 422640.73, priorValue: undefined },
+      { name: "USD Margin (CAD equivalent)", category: "Non-registered investments", amount: 6188.8, priorValue: undefined },
+      { name: "CAD RRIF", category: "Registered investments", amount: 1409586.93, priorValue: undefined },
+    ],
+  );
+});
+
 test("honestly returns no items when financial balances are absent", () => {
   assert.deepEqual(parseFinancialText("Statement summary\nNo balances available").items, []);
 });

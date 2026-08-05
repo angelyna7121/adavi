@@ -59,7 +59,7 @@ type UploadedSummary = {
   filename: string;
   fileSize: number;
   fileType: string;
-  status: "success" | "failed";
+  status: "ready" | "success" | "failed";
   rowCount: number;
   warnings: string[];
   error?: string;
@@ -111,6 +111,8 @@ const CATEGORIES = [
   "Bank Accounts",
   "Cash",
   "Investments",
+  "Non-registered investments",
+  "Registered investments",
   "Real Estate",
   "Vehicles",
   "Business Ownership",
@@ -448,6 +450,7 @@ export default function NetWorth() {
     },
     onError: (err) => {
       setError(err instanceof Error ? err.message : FAILURE_MESSAGE);
+      setFiles((current) => current.map((file) => file.status === "ready" ? { ...file, status: "failed", error: err instanceof Error ? err.message : FAILURE_MESSAGE } : file));
       setStep("upload");
     },
   });
@@ -482,6 +485,14 @@ export default function NetWorth() {
     const files = Array.from(selected);
     if (files.length === 0) return;
     setError("");
+    setFiles(files.map((file) => ({
+      filename: file.name,
+      fileSize: file.size,
+      fileType: (file.name.split(".").pop() || file.type || "file").toLowerCase(),
+      status: "ready",
+      rowCount: 0,
+      warnings: [],
+    })));
     parseMutation.mutate(files);
   }
 
@@ -636,7 +647,41 @@ export default function NetWorth() {
                 <p className="mt-4 max-w-xl text-base" style={{ color: MUTED }}>
                   PDF, JPG, PNG, CSV and XLSX - Multiple statements supported
                 </p>
-                <p className="mt-16 text-sm" style={{ color: MUTED }}>
+                {files.length > 0 && (
+                  <div className="mt-9 w-full max-w-2xl space-y-3">
+                    {files.map((file) => (
+                      <div
+                        key={file.filename}
+                        className="flex items-center justify-between gap-4 rounded-lg border px-5 py-4 text-left"
+                        style={{ borderColor: BORDER, background: "rgba(8,18,31,0.42)" }}
+                      >
+                        <div className="flex min-w-0 items-center gap-4">
+                          <FileText className="h-5 w-5 shrink-0" style={{ color: GOLD }} />
+                          <div className="min-w-0">
+                            <p className="truncate font-black text-white">{file.filename}</p>
+                            {file.error ? (
+                              <p className="mt-1 text-sm text-red-300">{file.error}</p>
+                            ) : (
+                              <p className="mt-1 text-sm" style={{ color: MUTED }}>{fmtSize(file.fileSize)}</p>
+                            )}
+                          </div>
+                        </div>
+                        <span
+                          className={`shrink-0 rounded-full px-3 py-1 text-sm font-black ${
+                            file.status === "failed"
+                              ? "bg-red-500/15 text-red-200"
+                              : file.status === "ready"
+                                ? "bg-emerald-500/15 text-emerald-200"
+                                : "bg-emerald-500/15 text-emerald-200"
+                          }`}
+                        >
+                          {file.status === "failed" ? "Failed" : file.status === "ready" ? "Ready" : `${file.rowCount} rows`}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <p className={files.length > 0 ? "mt-7 text-sm" : "mt-16 text-sm"} style={{ color: MUTED }}>
                   <span className="mr-3 inline-block h-2 w-2 rotate-45 bg-emerald-400" />
                   Files remain private and are used only to build your report.
                 </p>
@@ -718,8 +763,8 @@ export default function NetWorth() {
                           <p className="font-bold text-white">{file.filename}</p>
                           <p className="text-sm" style={{ color: MUTED }}>{fmtSize(file.fileSize)} - {file.fileType.toUpperCase()}</p>
                         </div>
-                        <span className={file.status === "success" ? "text-green-300" : "text-red-300"}>
-                          {file.status === "success" ? `${file.rowCount} rows` : "Failed"}
+                        <span className={file.status === "failed" ? "text-red-300" : "text-green-300"}>
+                          {file.status === "failed" ? "Failed" : file.status === "ready" ? "Ready" : `${file.rowCount} rows`}
                         </span>
                       </div>
                       {file.error && <p className="mt-2 text-sm text-red-300">{file.error}</p>}

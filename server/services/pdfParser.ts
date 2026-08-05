@@ -16,7 +16,7 @@
  */
 
 import type { ParsedItem, ParseResult } from "./csvParser.js";
-import { classifyLabel, inferCategoryExported as inferCategory, parseAmount } from "./csvParser.js";
+import { classifyLabel, inferCategoryExported as inferCategory } from "./csvParser.js";
 import { ocrScannedPdfBuffer } from "./ocrParser.js";
 
 type PdfJsModule = {
@@ -220,9 +220,24 @@ function extractLabel(line: string, match: RegExpExecArray): string {
   return before.replace(/[.\-_:]+$/, "").trim();
 }
 
+function parsePdfAmount(raw: string): number {
+  if (!raw && raw !== "0") return NaN;
+  let value = String(raw).trim();
+  const negative = /^\s*\(/.test(value) || /^\s*-/.test(value);
+  value = value
+    .replace(/[()]/g, "")
+    .replace(/\b(CAD|USD|US)\b/gi, "")
+    .replace(/[$,\s]/g, "")
+    .replace(/^-/, "");
+  if (!/^\d+(?:\.\d+)?$/.test(value)) return NaN;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return NaN;
+  return Math.round((negative ? -parsed : parsed) * 100) / 100;
+}
+
 function matchToAmount(match: RegExpExecArray): number {
-  if (match[1]) return parseAmount(match[1]);
-  return parseAmount(match[2] ?? "");
+  if (match[1]) return parsePdfAmount(match[1]);
+  return parsePdfAmount(match[2] ?? "");
 }
 
 function inferSectionLabel(line: string, fallback: SectionLabel): SectionLabel {
@@ -235,8 +250,8 @@ function inferSectionLabel(line: string, fallback: SectionLabel): SectionLabel {
 function amountFromToken(token: string): number | null {
   const cleaned = token.replace(/\$/g, "").trim();
   if (!cleaned || cleaned === "-") return null;
-  const value = parseAmount(cleaned);
-  return Number.isFinite(value) ? Math.abs(Math.round(value)) : null;
+  const value = parsePdfAmount(cleaned);
+  return Number.isFinite(value) ? Math.abs(value) : null;
 }
 
 function extractMoneyTokens(text: string): number[] {
@@ -280,7 +295,13 @@ function parseStatementRow(line: string, context: SectionContext, sectionLabel: 
   if (Math.abs(currentValue) < MIN_AMOUNT && (priorValue === undefined || Math.abs(priorValue) < MIN_AMOUNT)) return null;
 
   const type: "asset" | "liability" = context === "liability" ? "liability" : "asset";
-  const category = sectionLabel === "Mortgages" ? "Mortgages" : sectionLabel === "Other" ? inferCategory(label) : sectionLabel;
+  const category = ACCOUNT_LABEL_RE.test(label)
+    ? accountCategory(label, sectionLabel)
+    : sectionLabel === "Mortgages"
+      ? "Mortgages"
+      : sectionLabel === "Other"
+        ? inferCategory(label)
+        : sectionLabel;
 
   return {
     tempId: tempId(),
@@ -297,8 +318,71 @@ function parseStatementRow(line: string, context: SectionContext, sectionLabel: 
     notes: "",
     needsReview: true,
     reviewReason: "Extracted from PDF statement table - verify column mapping and values",
-    confidenceScore: 0.78,
+    confidenceScore: ACCOUNT_LABEL_RE.test(label) ? accountConfidence(label) : 0.78,
     sourceTextSnippet: line.slice(0, 180),
+  };
+}
+
+const ACCOUNT_LABEL_RE =
+  /\b(?:CAD|USD|US)\s+(?:margin|cash|rrif|rrsp|spousal rrsp|tfsa|resp|fhsa|lira|rif|investment|portfolio|brokerage)\b/i;
+
+function hasMoney(line: string): boolean {
+  return extractMoneyTokens(line).length > 0;
+}
+
+function looksLikeAmountOnlyLine(line: string): boolean {
+  if (!hasMoney(line)) return false;
+  const withoutMoney = line
+    .replace(/(?:\(\s*\$?\s*[\d,]+(?:\.\d{1,2})?\s*\)|\$?\s*[\d,]+(?:\.\d{1,2})?|-)/g, "")
+    .replace(/\b(CAD|USD|US)\b/gi, "")
+    .replace(/[,$().\s]/g, "");
+  return withoutMoney.length === 0;
+}
+
+function looksLikeAccountLabel(line: string): boolean {
+  if (hasMoney(line) || SKIP_LINE_RE.test(line)) return false;
+  if (/^(account|market value|book value|current period|previous period|currency|description)\b/i.test(line)) return false;
+  return ACCOUNT_LABEL_RE.test(line);
+}
+
+function accountCategory(label: string, fallback: SectionLabel): string {
+  if (/\b(rrif|rrsp|spousal rrsp|tfsa|resp|fhsa|lira|rif)\b/i.test(label)) {
+    return "Registered investments";
+  }
+  if (/\bmargin|cash|non-registered|brokerage|portfolio\b/i.test(label)) {
+    return "Non-registered investments";
+  }
+  return fallback === "Other" ? inferCategory(label) : fallback;
+}
+
+function accountConfidence(label: string): number {
+  if (/\busd\s+margin\b/i.test(label)) return 0.97;
+  if (ACCOUNT_LABEL_RE.test(label)) return 0.99;
+  return 0.8;
+}
+
+function parsedItemFromSplitAccount(label: string, amountLine: string, context: SectionContext, sectionLabel: SectionLabel): ParsedItem | null {
+  const values = extractMoneyTokens(amountLine);
+  if (values.length === 0) return null;
+  const currentValue = values[values.length - 1];
+  const priorValue = values.length > 1 ? values[0] : undefined;
+  if (Math.abs(currentValue) < MIN_AMOUNT && (priorValue === undefined || Math.abs(priorValue) < MIN_AMOUNT)) return null;
+
+  const type: "asset" | "liability" = context === "liability" ? "liability" : "asset";
+  const name = label.replace(/\s+/g, " ").trim();
+  return {
+    tempId: tempId(),
+    name,
+    category: accountCategory(name, sectionLabel),
+    type,
+    amount: currentValue,
+    priorValue,
+    changeAmount: priorValue === undefined ? undefined : currentValue - priorValue,
+    notes: "",
+    needsReview: false,
+    reviewReason: "Extracted from National Bank-style statement table.",
+    confidenceScore: accountConfidence(name),
+    sourceTextSnippet: `${name} ${amountLine}`.slice(0, 180),
   };
 }
 
@@ -322,6 +406,7 @@ export function parseFinancialText(rawText: string): TextParseResult {
   const warnings: string[] = [];
   let context: SectionContext = "unknown";
   let sectionLabel: SectionLabel = "Other";
+  let pendingAccountLabel: string | null = null;
 
   for (const rawLine of rawText.split(/\n/)) {
     const line = cleanLine(rawLine);
@@ -332,22 +417,40 @@ export function parseFinancialText(rawText: string): TextParseResult {
     if (ASSET_SECTION_RE.test(line) && !AMOUNT_RE.test(line)) {
       context = /liabilit/i.test(line) ? "liability" : "asset";
       sectionLabel = inferSectionLabel(line, sectionLabel);
+      pendingAccountLabel = null;
       skippedRows++;
       continue;
     }
     if (LIABILITY_SECTION_RE.test(line) && !AMOUNT_RE.test(line)) {
       context = "liability";
       sectionLabel = inferSectionLabel(line, sectionLabel);
+      pendingAccountLabel = null;
       skippedRows++;
       continue;
     }
 
     // Skip total / summary rows
-    if (SKIP_LINE_RE.test(line)) { skippedRows++; continue; }
+    if (SKIP_LINE_RE.test(line)) { pendingAccountLabel = null; skippedRows++; continue; }
+
+    if (pendingAccountLabel && looksLikeAmountOnlyLine(line)) {
+      const splitItem = parsedItemFromSplitAccount(pendingAccountLabel, line, context, sectionLabel);
+      pendingAccountLabel = null;
+      if (splitItem) {
+        items.push(splitItem);
+        continue;
+      }
+    }
 
     const statementRow = parseStatementRow(line, context, sectionLabel);
     if (statementRow) {
+      pendingAccountLabel = null;
       items.push(statementRow);
+      continue;
+    }
+
+    if (looksLikeAccountLabel(line)) {
+      pendingAccountLabel = line;
+      skippedRows++;
       continue;
     }
 
@@ -370,7 +473,7 @@ export function parseFinancialText(rawText: string): TextParseResult {
       label + " " + (context === "liability" ? "liability loan" : "")
     );
 
-    const absAmount = Math.abs(Math.round(amount));
+    const absAmount = Math.abs(amount);
     const amountReview = absAmount === 0
       ? "Amount is zero — enter the correct value"
       : absAmount > 5_000_000

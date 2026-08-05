@@ -43,7 +43,7 @@ assert.equal(parseMoney("($4,200)"), -4200);
 
 const parsed = parseFinancialText(syntheticStatementText);
 assert.equal(parsed.items.length, 3);
-assert.ok(parsed.items.some((item) => item.name === "Cash Operating Account" && item.amount === 12450));
+assert.ok(parsed.items.some((item) => item.name === "Cash Operating Account" && item.amount === 12450.25));
 assert.ok(parsed.items.some((item) => item.name === "Operating Line of Credit" && item.type === "liability"));
 assert.ok(!parsed.items.some((item) => item.name.toLowerCase().includes("total")));
 

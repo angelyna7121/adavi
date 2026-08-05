@@ -126,16 +126,19 @@ function normalizeParsedItem(item: ParsedItem, source: string, currency: string,
   const description = String(item.name ?? "").trim();
   if (!description || !Number.isFinite(currentValue)) return null;
   const kind = item.type === "liability" ? "liability" : "asset";
+  const previousValue = typeof item.priorValue === "number" && Number.isFinite(item.priorValue)
+    ? Math.abs(item.priorValue)
+    : null;
   return {
     id: item.tempId || makeId(),
     include: true,
     owner,
     category: item.category || inferCategory(description),
     institution: "",
-    account: "",
+    account: description,
     description,
     currentValue: Math.abs(currentValue),
-    previousValue: null,
+    previousValue,
     kind,
     source,
     currency,
@@ -236,7 +239,12 @@ export async function parseNetWorthFile(file: Express.Multer.File, metadata?: { 
     } else if (fileType === "png" || fileType === "jpg" || fileType === "jpeg") {
       const text = await ocrImageBuffer(file.buffer);
       extractedTextAvailable = text.trim().length > 0;
-      rows = parseTextRows(text, file.originalname, currency, owner);
+      const parsed = parseFinancialText(text);
+      rows = parsed.items.map((item) => normalizeParsedItem(item, file.originalname, currency, owner)).filter(Boolean) as ExtractedNetWorthRow[];
+      warnings.push(...parsed.warnings);
+      if (rows.length === 0) {
+        rows = parseTextRows(text, file.originalname, currency, owner);
+      }
     } else {
       throw new Error("Unsupported file type.");
     }
