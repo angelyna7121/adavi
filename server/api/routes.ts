@@ -122,18 +122,42 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   // ── Auth: Google OAuth ────────────────────────────────────────
   if (googleAuthConfigured) {
     app.get("/api/auth/google", (req, res, next) => {
-      passport.authenticate("google", {
-        scope: ["email", "profile"],
-        callbackURL: getGoogleCallbackURL(req),
-      } as any)(req, res, next);
+      const callbackURL = getGoogleCallbackURL(req);
+      try {
+        passport.authenticate("google", {
+          scope: ["email", "profile"],
+          callbackURL,
+        } as any)(req, res, (err: any) => {
+          if (err) {
+            console.error("[OAuth] Google sign-in failed to start:", err?.message ?? err);
+            return res.redirect("/login?error=google_failed");
+          }
+          next();
+        });
+      } catch (err: any) {
+        console.error("[OAuth] Google sign-in crashed before redirect:", err?.message ?? err);
+        res.redirect("/login?error=google_failed");
+      }
     });
     app.get(
       "/api/auth/google/callback",
       (req, res, next) => {
-        passport.authenticate("google", {
-          failureRedirect: "/login?error=google_failed",
-          callbackURL: getGoogleCallbackURL(req),
-        } as any)(req, res, next);
+        const callbackURL = getGoogleCallbackURL(req);
+        try {
+          passport.authenticate("google", {
+            failureRedirect: "/login?error=google_failed",
+            callbackURL,
+          } as any)(req, res, (err: any) => {
+            if (err) {
+              console.error("[OAuth] Google callback failed:", err?.message ?? err);
+              return res.redirect("/login?error=google_failed");
+            }
+            next();
+          });
+        } catch (err: any) {
+          console.error("[OAuth] Google callback crashed:", err?.message ?? err);
+          res.redirect("/login?error=google_failed");
+        }
       },
       async (req, res) => {
         const user = req.user as any;

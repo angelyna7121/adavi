@@ -48,4 +48,16 @@ describe("Google OAuth callback URL resolution", () => {
 
     assert.equal(callback, `https://${previewHost}/api/auth/google/callback`);
   });
+
+  it("uses the active preview deployment host for Google redirects", () => {
+    const previewHost = "adavi-mujmslnvc-angelyna7121s-projects.vercel.app";
+    const callback = resolveGoogleCallbackURL({
+      googleCallbackUrl: "https://adavi.ai/api/auth/google/callback",
+      publicAppUrl: "https://adavi.ai",
+      isProd: true,
+      env: { NODE_ENV: "production", VERCEL_ENV: "preview", VERCEL: "1" } as NodeJS.ProcessEnv,
+    }, mockRequest(previewHost));
+
+    assert.equal(callback, `https://${previewHost}/api/auth/google/callback`);
+  });
 });
