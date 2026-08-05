@@ -5,6 +5,7 @@ import path from "node:path";
 
 // The server bundle is CommonJS on Vercel, so avoid import.meta.url here.
 const require = createRequire(path.join(process.cwd(), "package.json"));
+const importPdfJs = new Function("specifier", "return import(specifier)") as (specifier: string) => Promise<any>;
 const MAX_PAGES = 12;
 const SCALE = 2.5;
 
@@ -75,7 +76,7 @@ async function renderPage(page: any): Promise<Buffer> {
 
 /** Extract embedded page images first, then render the whole page as fallback. */
 export async function ocrScannedPdfBuffer(pdfBuf: Buffer, pageCount: number): Promise<string> {
-  const pdfjs: any = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const pdfjs: any = await importPdfJs("pdfjs-dist/legacy/build/pdf.mjs");
   const document = await pdfjs.getDocument({
     data: new Uint8Array(pdfBuf), disableWorker: true, useWorkerFetch: false,
     isEvalSupported: false, useSystemFonts: true,

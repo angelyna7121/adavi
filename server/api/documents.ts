@@ -24,7 +24,7 @@ import { classifyItem } from "../services/classificationEngine";
 import { EXTRACTION_FAILURE_MESSAGE, parseNetWorthFile } from "../services/netWorthExtraction";
 import { createRequire } from "module";
 
-const require = createRequire(import.meta.url);
+const require = createRequire(path.join(process.cwd(), "package.json"));
 const XLSX = require("xlsx") as typeof import("xlsx");
 
 // ── Constants ─────────────────────────────────────────────────────────────────

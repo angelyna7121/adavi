@@ -1,9 +1,10 @@
 import { createRequire } from "module";
+import path from "path";
 import { parseCSVBuffer, parseXLSXBuffer, type ParsedItem } from "./csvParser";
 import { parsePDFBuffer, parseFinancialText } from "./pdfParser";
 import { ocrImageBuffer } from "./ocrParser";
 
-const require = createRequire(import.meta.url);
+const require = createRequire(path.join(process.cwd(), "package.json"));
 
 export type NetWorthKind = "asset" | "liability";
 export type NetWorthTreatment = "included" | "already_included" | "disclosed_only" | "review_required";
