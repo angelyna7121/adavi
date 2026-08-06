@@ -813,11 +813,7 @@ export default function NetWorth() {
                           <input type="checkbox" checked={row.include} onChange={(event) => updateRow(row.id, { include: event.target.checked })} data-testid={`checkbox-include-${index}`} />
                         </td>
                         <td className="px-4 py-5">
-                          <select value={row.owner} onChange={(event) => updateRow(row.id, { owner: event.target.value })} data-testid={`input-investor-${index}`} className="h-12 w-28 rounded-lg border px-3 text-white" style={{ background: "#102035", borderColor: BORDER }}>
-                            {[...new Set(["Primary Investor", groupName, row.owner, "Cindy", "Jay"].filter(Boolean))].map((owner) => (
-                              <option key={owner} value={owner}>{owner}</option>
-                            ))}
-                          </select>
+                          <Input value={row.owner} onChange={(event) => updateRow(row.id, { owner: event.target.value })} data-testid={`input-investor-${index}`} className="h-12 w-36 border-white/10 bg-white/5 text-white" />
                         </td>
                         <td className="px-4 py-5">
                           <div className="space-y-2">
