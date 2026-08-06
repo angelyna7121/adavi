@@ -3,24 +3,6 @@
   "installCommand": "pnpm install --frozen-lockfile --prod=false",
   "buildCommand": "pnpm run build",
   "outputDirectory": "dist/public",
-  "functions": {
-    "api/**/*.ts": {
-      "includeFiles": [
-        "node_modules/@tesseract.js-data/eng/**",
-        "node_modules/tesseract.js-core/**",
-        "node_modules/tesseract.js/src/worker-script/node/**",
-        "node_modules/@napi-rs/canvas/**",
-        "node_modules/@napi-rs/canvas-linux-x64-gnu/**",
-        "node_modules/pdfjs-dist/**",
-        "node_modules/.pnpm/@tesseract.js-data+eng@1.0.0/**",
-        "node_modules/.pnpm/tesseract.js-core@7.0.0/**",
-        "node_modules/.pnpm/tesseract.js@7.0.0/**",
-        "node_modules/.pnpm/@napi-rs+canvas@0.1.80/**",
-        "node_modules/.pnpm/@napi-rs+canvas-linux-x64-gnu@0.1.80/**",
-        "node_modules/.pnpm/pdfjs-dist@5.4.296/**"
-      ]
-    }
-  },
   "rewrites": [
     {
       "source": "/api/(.*)",
