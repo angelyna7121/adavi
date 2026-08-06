@@ -335,8 +335,11 @@ function normalizeNationalBankText(rawText: string): string {
     .replace(/\bU\s*[.\-]?\s*S\s*[.\-]?\b/gi, "USD")
     .replace(/\bU\s*S\s*D\b/gi, "USD")
     .replace(/\bC\s*A\s*D\b/gi, "CAD")
+    .replace(/\bCAD(?=(?:Margin|Cash|RRIF|RRSP|TFSA|RESP|FHSA|LIRA|RIF)\b)/gi, "CAD ")
+    .replace(/\bUSD(?=(?:Margin|Cash|RRIF|RRSP|TFSA|RESP|FHSA|LIRA|RIF)\b)/gi, "USD ")
     .replace(/([A-Za-z)])(?=\$?\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?\b)/g, "$1 ")
     .replace(/([A-Za-z)])(?=\$?\d{4,}\.\d{1,2}\b)/g, "$1 ")
+    .replace(/([A-Za-z)])(?=\$?\d{1,3}(?:\s+\d{3})+(?:[.,]\d{1,2})?\b)/g, "$1 ")
     .replace(/(\d)(?=(?:CAD|USD)\b)/gi, "$1 ")
     .replace(/[ \t]+/g, " ")
     .trim();
@@ -367,14 +370,36 @@ function cleanAccountLabel(label: string): string {
 
 function extractBalanceAmounts(text: string): number[] {
   const amounts: number[] = [];
-  for (const match of text.matchAll(/(?:\(\s*\$?\s*[\d,]+(?:\.\d{1,2})?\s*\)|\$?\s*[\d,]+(?:\.\d{1,2})?|-)/g)) {
+  for (const match of text.matchAll(/(?:\(\s*\$?\s*(?:\d{1,3}(?:[,\s]\d{3})+|\d+)(?:[.,]\d{1,2})?\s*\)|\$?\s*(?:\d{1,3}(?:[,\s]\d{3})+|\d+)(?:[.,]\d{1,2})?|-)/g)) {
     const raw = match[0].trim();
     if (raw === "-") continue;
-    if (!/[,$()]|\.\d{1,2}\b/.test(raw)) continue;
-    const amount = amountFromToken(raw);
+    if (!/[,$()\s]|\.\d{1,2}\b|,\d{1,2}\b/.test(raw)) continue;
+    const normalized = normalizeOcrAmount(raw);
+    const amount = amountFromToken(normalized);
     if (amount !== null && Math.abs(amount) >= MIN_AMOUNT) amounts.push(amount);
   }
   return amounts;
+}
+
+function normalizeOcrAmount(raw: string): string {
+  const negative = /^\s*\(/.test(raw);
+  let value = raw
+    .replace(/[()$]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (/\d\s+\d{3}(?:\s+\d{3})*(?:[.,]\d{1,2})?$/.test(value)) {
+    value = value.replace(/\s+/g, ",").replace(/,(\d{1,2})$/, ".$1");
+  } else if (/^\d{1,3}(?:\s+\d{3})+\s+\d{2}$/.test(value)) {
+    const parts = value.split(/\s+/);
+    const cents = parts.pop();
+    value = `${parts.join(",")}.${cents}`;
+  } else {
+    value = value.replace(/\s+/g, "");
+  }
+
+  if (/^\d+,\d{2}$/.test(value)) value = value.replace(",", ".");
+  return negative ? `(${value})` : value;
 }
 
 function parsedItemFromNationalBankAccount(label: string, amount: number, segment: string, context: SectionContext, sectionLabel: SectionLabel): ParsedItem {

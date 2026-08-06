@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { parseFinancialText } from "../server/services/pdfParser.js";
 
-for (const fixture of ["national-bank-summary-format-a.txt", "national-bank-summary-format-b.txt", "national-bank-summary-collapsed-ocr.txt"]) {
+for (const fixture of ["national-bank-summary-format-a.txt", "national-bank-summary-format-b.txt", "national-bank-summary-collapsed-ocr.txt", "national-bank-summary-noisy-ocr.txt"]) {
   test(`parses anonymized National Bank ${fixture}`, async () => {
     const text = await readFile(new URL(`./fixtures/${fixture}`, import.meta.url), "utf8");
     const result = parseFinancialText(text);

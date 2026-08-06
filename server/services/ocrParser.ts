@@ -1,5 +1,4 @@
 /** Offline OCR for uploaded images and scanned PDFs. */
-import { createWorker } from "tesseract.js";
 import { createRequire } from "node:module";
 import path from "node:path";
 
@@ -10,11 +9,16 @@ const MAX_PAGES = 12;
 const SCALE = 2.5;
 
 function assetPath(specifier: string): string {
-  return require.resolve(specifier);
+  try {
+    return require.resolve(specifier);
+  } catch (error) {
+    throw new Error(`OCR runtime asset is missing from the server bundle: ${specifier}`);
+  }
 }
 
 /** All OCR assets are npm dependencies bundled into the deployment. */
 async function recognize(image: Buffer): Promise<string> {
+  const { createWorker } = await import("tesseract.js");
   const workerPath = assetPath("tesseract.js/src/worker-script/node/index.js");
   const corePath = assetPath("tesseract.js-core/tesseract-core.wasm.js");
   const trainedData = assetPath("@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz");
