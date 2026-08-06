@@ -4,7 +4,7 @@
   "buildCommand": "pnpm run build",
   "outputDirectory": "dist/public",
   "functions": {
-    "api/index.ts": {
+    "api/**/*.ts": {
       "includeFiles": [
         "node_modules/@tesseract.js-data/eng/**",
         "node_modules/tesseract.js-core/**",
